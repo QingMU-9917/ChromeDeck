@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+  <title>账号小浮窗</title>
+  <link rel="stylesheet" href="floating.css">
+  <script defer src="floating.js"></script>
+</head>
+<body>
+  <div class="float-shell" id="float-shell">
+    <header class="float-titlebar">
+      <div class="float-ident">
+        <span class="float-dot" id="f-dot" aria-hidden="true"></span>
+        <span class="float-title" id="f-title">加载中…</span>
+      </div>
+      <div class="float-controls">
+        <div class="float-seg" title="点击编号快速搜号切号，左右箭头顺序切换">
+          <button type="button" class="ctrl-btn" id="f-prev" aria-label="上一个账号">‹</button>
+          <button type="button" class="float-counter-btn" id="f-counter" title="点击快速搜号或切换「仅已开窗口」 (Ctrl+K)">0/0 ▾</button>
+          <button type="button" class="ctrl-btn" id="f-next" aria-label="下一个账号">›</button>
+        </div>
+        <div class="float-seg" title="调节浮窗透明度">
+          <button type="button" class="ctrl-btn" id="f-op-down" aria-label="降低透明度">−</button>
+          <span class="float-op" id="f-op-val">96%</span>
+          <button type="button" class="ctrl-btn" id="f-op-up" aria-label="提高透明度">+</button>
+        </div>
+        <button type="button" class="ctrl-icon is-on" id="f-pin" title="切换窗口置顶">顶</button>
+        <button type="button" class="ctrl-icon" id="f-compact" title="折叠 / 展开">▴</button>
+        <button type="button" class="ctrl-icon close" id="f-close" title="关闭浮窗">×</button>
+      </div>
+    </header>
+
+    <div class="float-switcher" id="f-switcher" hidden>
+      <div class="float-switcher-head">
+        <input type="search" id="f-switch-search" autocomplete="off" spellcheck="false" placeholder="搜索邮箱 / 名称 / 分组快速切号…">
+        <label class="float-running-only" title="开启后仅在当前已打开浏览器窗口的账号间切换">
+          <input type="checkbox" id="f-running-only">
+          <span>仅已开</span>
+        </label>
+      </div>
+      <div class="float-switch-list" id="f-switch-list" role="listbox"></div>
+    </div>
+
+    <main class="float-body" id="float-body">
+      <div class="field-row">
+        <span class="field-tag">邮箱</span>
+        <span class="field-val mono" id="f-email" title="">—</span>
+        <button type="button" class="fill-btn" id="btn-fill-email" title="直接填入该账号 Chrome 当前页面的邮箱框">填</button>
+        <button type="button" class="copy-btn" id="btn-copy-email">复制</button>
+      </div>
+
+      <div class="field-row">
+        <span class="field-tag">密码</span>
+        <span class="field-val mono" id="f-pass">未保存</span>
+        <button type="button" class="ghost-btn" id="btn-toggle-pass">显</button>
+        <button type="button" class="fill-btn" id="btn-fill-pass" title="直接填入该账号 Chrome 当前页面的密码框">填</button>
+        <button type="button" class="copy-btn" id="btn-copy-pass">复制</button>
+      </div>
+
+      <section class="totp-hero" id="f-totp-box">
+        <div class="totp-main">
+          <div class="totp-head">
+            <span class="totp-label">实时 2FA 动态码</span>
+            <span class="totp-rem" id="f-totp-rem">—</span>
+          </div>
+          <button type="button" class="totp-digits" id="f-totp-code" title="点击复制动态码">--- ---</button>
+          <div class="totp-track"><div class="totp-fill" id="f-totp-bar"></div></div>
+        </div>
+        <div class="totp-btns">
+          <div class="totp-btn-row">
+            <button type="button" class="primary-fill" id="btn-fill-totp" title="直接将实时 6 位验证码填入 Chrome">一键填</button>
+            <button type="button" class="soft-copy" id="btn-copy-totp" title="复制当前 6 位动态码">复制</button>
+          </div>
+          <button type="button" class="subtle-copy" id="btn-copy-secret">复制原密钥</button>
+        </div>
+      </section>
+
+      <div class="field-row">
+        <span class="field-tag">辅邮</span>
+        <span class="field-val mono" id="f-recovery" title="">未记录</span>
+        <button type="button" class="fill-btn" id="btn-fill-recovery" title="直接填入该账号 Chrome 当前页面的辅助邮箱框">填</button>
+        <button type="button" class="copy-btn" id="btn-copy-recovery">复制</button>
+      </div>
+
+      <div class="autofill-bar">
+        <div class="autofill-left">
+          <button type="button" class="autofill-toggle" id="btn-autofill-toggle" title="自动监测该账号 Chrome 登录页，依次填入邮箱、密码、2FA 与辅助邮箱（遇人机验证自动暂停）">
+            ⚡ 自动填登录
+          </button>
+          <button type="button" class="verify-btn" id="btn-verify-ag" title="打开该账号的 https://console.cloud.google.com/ 并启用 google-qr-sms-helper 降级插件">
+            验证反重力
+          </button>
+        </div>
+        <label class="submit-opt" title="点击单行「填」按钮后，自动点页面上的「下一步」">
+          <input type="checkbox" id="chk-auto-submit" checked>
+          <span>填完下一步</span>
+        </label>
+      </div>
+
+      <div class="blocker-bar" id="f-blocker-bar" aria-label="一键验证卡点标记">
+        <span class="blocker-label">卡点标记</span>
+        <div class="blocker-pills">
+          <button type="button" class="blocker-pill" data-blocker-tag="无法降级" title="一键标记或取消「无法降级」（服务端锁死强制扫码）">🔒 无法降级</button>
+          <button type="button" class="blocker-pill" data-blocker-tag="人脸" title="一键标记或取消「人脸」（短信后触发人脸自拍/证件验证）">🪪 需人脸</button>
+          <button type="button" class="blocker-pill" data-blocker-tag="缺生日" title="一键标记或取消「缺生日」（触发出生日期拦截页）">🎂 缺生日</button>
+        </div>
+      </div>
+
+      <section class="sms-card" id="f-sms-box" aria-label="5sim 接码面板">
+        <div class="sms-head">
+          <div class="sms-head-left">
+            <span class="sms-title">5sim 接码</span>
+            <button type="button" class="sms-combo" id="btn-sms-config" title="点击打开主窗口配置 5sim API Key / 国家 / 运营商">indonesia · virtual66</button>
+            <span class="sms-status" id="f-sms-status">就绪</span>
+          </div>
+          <div class="sms-actions">
+            <button type="button" class="sms-btn primary" id="btn-sms-buy" title="一键取号并自动复制手机号">取号</button>
+            <button type="button" class="sms-btn" id="btn-sms-rebuy" disabled title="退旧号并重买（默认 cancel 保护信誉，同运营商连续失败第 3 次才 ban）">换号</button>
+            <button type="button" class="sms-btn ghost" id="btn-sms-cancel" disabled title="取消当前未收码订单并退费">退</button>
+            <button type="button" class="sms-btn ghost" id="btn-sms-finish" disabled title="收码完成后标记订单结束">完</button>
+          </div>
+        </div>
+        <div class="sms-grid">
+          <div class="sms-cell">
+            <div class="sms-cell-head">
+              <span class="sms-cell-label">手机号</span>
+              <span class="sms-meta" id="f-sms-meta">google</span>
+            </div>
+            <div class="sms-cell-row">
+              <button type="button" class="sms-phone mono is-empty" id="f-sms-phone" disabled title="点击复制手机号">点「取号」自动复制</button>
+              <button type="button" class="copy-btn sms-mini-copy" id="btn-sms-copy-phone" disabled>复制</button>
+            </div>
+          </div>
+          <div class="sms-cell is-code">
+            <div class="sms-cell-head">
+              <span class="sms-cell-label">6 位验证码</span>
+              <button type="button" class="sms-refresh" id="btn-sms-check" disabled title="立即刷新短信状态">刷</button>
+            </div>
+            <div class="sms-cell-row">
+              <button type="button" class="sms-code mono" id="f-sms-code" disabled title="点击复制 6 位短信验证码">--- ---</button>
+              <button type="button" class="copy-btn sms-mini-copy" id="btn-sms-copy-code" disabled>复制</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="float-footer">
+        <div class="footer-left">
+          <span class="rt-badge" id="f-rt-badge">○ RT 待授权</span>
+          <button type="button" class="rt-copy-btn" id="btn-copy-rt" hidden title="复制完整 refresh_token (1//...)">复制 RT</button>
+        </div>
+        <div class="footer-btns">
+          <button type="button" class="action-btn" id="btn-open-chrome">开 Chrome</button>
+          <button type="button" class="action-btn primary" id="btn-start-oauth">网页授权拿 RT</button>
+        </div>
+      </footer>
+
+      <p class="float-toast" id="f-toast">点「取号」自动复制手机号，收到 6 位短信码自动复制手动粘贴</p>
+    </main>
+  </div>
+</body>
+</html>

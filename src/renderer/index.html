@@ -1,0 +1,2038 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+  <title>Chrome 账号工作台</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="usage.js"></script>
+  <script defer src="rt.js"></script>
+  <script defer src="renderer.js"></script>
+</head>
+<body>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="浏览账号">
+      <div class="brand">
+        <img class="brand-logo-img" src="assets/logo.png" alt="" aria-hidden="true">
+        <span><strong>账号工作台 <span class="ver-pill">v0.10</span></strong><small>Chrome · 本地隔离工作区</small></span>
+      </div>
+      <div class="mode-switch" role="tablist" aria-label="分类方式切换">
+        <button type="button" class="mode-switch-btn is-active" data-cls-mode="sidebar" role="tab" aria-selected="true" title="左侧边栏直接点选分类">左侧分类</button>
+        <button type="button" class="mode-switch-btn" data-cls-mode="filter" role="tab" aria-selected="false" title="收起固定分类，用顶部下拉框多条件叠加筛选">顶部筛选</button>
+      </div>
+      <div class="sidebar-scroll">
+        <nav class="navigation" aria-label="账号分组导航">
+          <div class="nav-group">
+            <div class="nav-group-title">总览</div>
+            <button type="button" class="nav-item is-active" data-view="all">
+              <span class="nav-label"><span class="nav-dot dot-all" aria-hidden="true"></span><span>全部账号</span></span>
+              <span id="all-count" class="nav-count">—</span>
+            </button>
+            <button type="button" class="nav-item sidebar-mode-only" data-view="verified" title="已通过反重力验证、实测可用的账号">
+              <span class="nav-label"><span class="nav-dot dot-verified" aria-hidden="true"></span><span>已验证账号</span></span>
+              <span id="verified-count" class="nav-count">0</span>
+            </button>
+            <button type="button" class="nav-item sidebar-mode-only" data-view="rt_ready" title="已保存有效 Google OAuth RT 的账号">
+              <span class="nav-label"><span class="nav-dot dot-rt" aria-hidden="true"></span><span>RT 已授权</span></span>
+              <span id="rt-ready-count" class="nav-count">—</span>
+            </button>
+            <button type="button" class="nav-item" data-view="running" title="当前已拉起独立浏览器窗口的账号">
+              <span class="nav-label"><span class="nav-dot dot-running" aria-hidden="true"></span><span>已打开</span></span>
+              <span id="running-count" class="nav-count">—</span>
+            </button>
+            <button type="button" class="nav-item nav-item-danger" data-view="banned" title="已被封禁或停用反重力服务的账号">
+              <span class="nav-label"><span class="nav-dot dot-banned" aria-hidden="true"></span><span>已封号</span></span>
+              <span id="banned-count" class="nav-count">0</span>
+            </button>
+          </div>
+
+          <div class="nav-group sidebar-mode-only">
+            <div class="nav-group-title">验证方式</div>
+            <button type="button" class="nav-item" data-view="unverified_sms" title="待验证且未标记人脸/无法降级，可走接码或降级验证">
+              <span class="nav-label"><span class="nav-dot dot-sms" aria-hidden="true"></span><span>未验证接码</span></span>
+              <span id="unverified-sms-count" class="nav-count">0</span>
+            </button>
+            <button type="button" class="nav-item" data-view="unverified_face" title="待验证且需要完成人脸/自拍验证的账号">
+              <span class="nav-label"><span class="nav-dot dot-face" aria-hidden="true"></span><span>未验证人脸</span></span>
+              <span id="unverified-face-count" class="nav-count">0</span>
+            </button>
+            <button type="button" class="nav-item" data-view="unverified_qr" title="待验证且无法降级/仅支持扫码验证的账号">
+              <span class="nav-label"><span class="nav-dot dot-qr" aria-hidden="true"></span><span>仅扫码验证</span></span>
+              <span id="unverified-qr-count" class="nav-count">0</span>
+            </button>
+            <button type="button" class="nav-item" data-view="review" title="待授权、待核对或待验证的全部账号">
+              <span class="nav-label"><span class="nav-dot dot-review" aria-hidden="true"></span><span>待核对</span></span>
+              <span id="review-count" class="nav-count">—</span>
+            </button>
+          </div>
+
+          <div class="nav-group sidebar-mode-only">
+            <div class="nav-group-title">付款与会员</div>
+            <button type="button" class="nav-item" data-view="payment_has" title="已检测到 Google Payments 付款资料的账号">
+              <span class="nav-label"><span class="nav-dot dot-pay-has" aria-hidden="true"></span><span>已有付款资料</span></span>
+              <span id="payment-has-count" class="nav-count">0</span>
+            </button>
+            <button type="button" class="nav-item" data-view="payment_none" title="已检测为尚未建立 Google Payments 付款资料的账号">
+              <span class="nav-label"><span class="nav-dot dot-pay-none" aria-hidden="true"></span><span>无付款资料</span></span>
+              <span id="payment-none-count" class="nav-count">0</span>
+            </button>
+            <button type="button" class="nav-item" data-view="family_manager" title="Google 家庭组管理员（母号）">
+              <span class="nav-label"><span class="nav-dot dot-family-mgr" aria-hidden="true"></span><span>家庭组母号</span></span>
+              <span id="family-manager-count" class="nav-count">0</span>
+            </button>
+            <button type="button" class="nav-item" data-view="family_member" title="Google 家庭组普通成员（子号）">
+              <span class="nav-label"><span class="nav-dot dot-family-mem" aria-hidden="true"></span><span>家庭组子号</span></span>
+              <span id="family-member-count" class="nav-count">0</span>
+            </button>
+            <button type="button" class="nav-item" data-view="tier_ultra" title="Google AI Ultra 订阅账号">
+              <span class="nav-label"><span class="nav-dot dot-ultra" aria-hidden="true"></span><span>Ultra</span></span>
+              <span id="tier-ultra-count" class="nav-count">0</span>
+            </button>
+            <button type="button" class="nav-item" data-view="tier_pro" title="Google AI Pro 订阅账号">
+              <span class="nav-label"><span class="nav-dot dot-pro" aria-hidden="true"></span><span>Pro</span></span>
+              <span id="tier-pro-count" class="nav-count">0</span>
+            </button>
+            <button type="button" class="nav-item" data-view="tier_free" title="未开通 AI Pro / AI Ultra 的普通账号">
+              <span class="nav-label"><span class="nav-dot dot-free" aria-hidden="true"></span><span>普通账号</span></span>
+              <span id="tier-free-count" class="nav-count">0</span>
+            </button>
+          </div>
+        </nav>
+
+        <div class="custom-group-section">
+          <div class="section-head-row">
+            <h2>账号分组</h2>
+            <button type="button" class="section-add-btn" id="new-custom-group-btn" title="新建自定义账号分组（如：我的号、朋友的号）">＋ 新建</button>
+          </div>
+          <div id="custom-group-list" class="custom-group-list"></div>
+          <datalist id="custom-group-datalist"></datalist>
+        </div>
+
+        <div class="tag-section">
+          <h2>标签</h2>
+          <div id="tag-list" class="tag-list"></div>
+        </div>
+      </div>
+      <div class="sidebar-footer">
+        <div class="theme-strip" aria-label="一键切换主题色">
+          <div class="theme-strip-head">
+            <span>主题配色</span>
+            <strong id="active-theme-label">青瓷翠玉</strong>
+          </div>
+          <div class="swatch-row" id="theme-swatch-row">
+            <button type="button" class="theme-swatch-btn swatch-jade is-active" data-theme-id="jade" title="青瓷翠玉（默认浅色）" aria-label="青瓷翠玉"></button>
+            <button type="button" class="theme-swatch-btn swatch-cobalt" data-theme-id="cobalt" title="钴蓝工坊（专业冷白）" aria-label="钴蓝工坊"></button>
+            <button type="button" class="theme-swatch-btn swatch-amber" data-theme-id="amber" title="琥珀暖纸（暖调护眼）" aria-label="琥珀暖纸"></button>
+            <button type="button" class="theme-swatch-btn swatch-iris" data-theme-id="iris" title="鸢尾紫霞（轻奢撞色）" aria-label="鸢尾紫霞"></button>
+            <button type="button" class="theme-swatch-btn swatch-rose" data-theme-id="rose" title="绯樱珊瑚（明快活力）" aria-label="绯樱珊瑚"></button>
+            <button type="button" class="theme-swatch-btn swatch-obsidian is-dark-dot" data-theme-id="obsidian" title="午夜曜石（高对比深色）" aria-label="午夜曜石"></button>
+            <button type="button" class="theme-swatch-btn swatch-aurora is-dark-dot" data-theme-id="aurora" title="极光炭黑（极客暗色）" aria-label="极光炭黑"></button>
+            <button type="button" class="theme-swatch-btn swatch-nordic is-dark-dot" data-theme-id="nordic" title="极夜松青（久看护眼暗色）" aria-label="极夜松青"></button>
+          </div>
+        </div>
+        <div class="util-grid">
+          <button type="button" id="fivesim-button" class="storage-button" title="5sim 接码助手">
+            <span class="ut-l">
+              <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+              <span>5sim</span>
+            </span>
+            <span id="fivesim-badge" class="ut-badge">V66</span>
+          </button>
+          <button type="button" id="proxy-pool-button" class="storage-button" title="代理池管理">
+            <span class="ut-l">
+              <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+              <span>代理池</span>
+            </span>
+            <span id="proxy-pool-count" class="ut-badge">0</span>
+          </button>
+          <button type="button" id="settings-button" class="storage-button" title="全局设置与主题自定义">
+            <span class="ut-l">
+              <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+              <span>全局设置</span>
+            </span>
+          </button>
+          <button type="button" id="storage" class="storage-button" title="打开本地数据位置">
+            <span class="ut-l">
+              <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span>数据目录</span>
+            </span>
+            <span class="storage-arrow" aria-hidden="true">↗</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="toolbar">
+        <div class="title-block">
+          <h1 id="view-title">全部账号</h1>
+          <span class="title-meta">
+            <span class="live-dot is-idle" id="live-running-dot" aria-hidden="true"></span>
+            <span id="view-count" class="view-count">正在读取账号…</span>
+          </span>
+        </div>
+        <div class="actions">
+          <button type="button" class="button danger-outline" id="clean-banned-button" hidden>清理封号 (0)</button>
+          <div class="dropdown-wrap" data-dropdown="batch-tools">
+            <button type="button" class="button dropdown-trigger" id="batch-tools-menu-btn" aria-haspopup="menu" aria-expanded="false">
+              <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+              <span>批量工具</span>
+              <span class="caret" aria-hidden="true">▾</span>
+            </button>
+            <div class="dropdown-menu" id="batch-tools-menu" role="menu" hidden>
+              <button type="button" class="dropdown-item" id="batch-auto-oauth-button" role="menuitem">
+                <span class="di-title">后台自动授权</span>
+                <span class="di-sub">屏外自动登录 + 2FA + 换取 RT</span>
+              </button>
+              <button type="button" class="dropdown-item" id="batch-rt-button" role="menuitem">
+                <span class="di-title">批量测 RT / 额度</span>
+                <span class="di-sub">检测验证状态、会员等级与实时额度</span>
+              </button>
+              <button type="button" class="dropdown-item" id="batch-probe-button" role="menuitem">
+                <span class="di-title">批量测地区 / 付款 / 家庭</span>
+                <span class="di-sub">屏外读取关联国家、付款资料与家庭组</span>
+              </button>
+              <div class="dropdown-sep" role="separator"></div>
+              <button type="button" class="dropdown-item" id="probe-verify-method-btn" role="menuitem">
+                <span class="di-title">探测验证方式并分类</span>
+                <span class="di-sub">极速直连识别接码 / 人脸 / 仅扫码</span>
+              </button>
+              <button type="button" class="dropdown-item" id="scan-blockers-btn" role="menuitem">
+                <span class="di-title">离线扫描卡点</span>
+                <span class="di-sub">零网络扫描本地历史标记卡点</span>
+              </button>
+              <button type="button" class="dropdown-item" id="batch-birthday-button" role="menuitem">
+                <span class="di-title">批量自动补填生日</span>
+                <span class="di-sub">为「缺生日」账号自动填成年日期并清标</span>
+              </button>
+            </div>
+          </div>
+          <button type="button" class="button vq-toolbar-btn" id="verify-queue-button" title="串行验证队列：先筛选有手机号输入框的待验证账号，人工点击开始后逐个执行">
+            <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            <span>验证队列</span>
+            <span id="verify-queue-badge" class="vq-toolbar-badge" hidden>0</span>
+          </button>
+          <div class="dropdown-wrap" data-dropdown="import-tools">
+            <button type="button" class="button dropdown-trigger" id="import-tools-menu-btn" aria-haspopup="menu" aria-expanded="false">
+              <span>导入 / 数据</span>
+              <span class="caret" aria-hidden="true">▾</span>
+            </button>
+            <div class="dropdown-menu dropdown-menu-right" id="import-tools-menu" role="menu" hidden>
+              <button type="button" class="dropdown-item" id="import-button" role="menuitem">
+                <span class="di-title">批量导入账号</span>
+                <span class="di-sub">支持卡片文本 / CSV 导入</span>
+              </button>
+              <button type="button" class="dropdown-item" id="import-rt-button" role="menuitem">
+                <span class="di-title">RT / CPA 凭据管理</span>
+                <span class="di-sub">批量导入 RT、导出 CPA 压缩包</span>
+              </button>
+              <button type="button" class="dropdown-item" id="export-accounts" role="menuitem">
+                <span class="di-title">导出账号 / AGY</span>
+                <span class="di-sub">导出卡片 TXT、CSV 或 AGY JSON</span>
+              </button>
+              <button type="button" class="dropdown-item" id="import-usage-button" role="menuitem">
+                <span class="di-title">导入用量 CSV</span>
+                <span class="di-sub">从 CSV 文件同步历史额度记录</span>
+              </button>
+              <div class="dropdown-sep" role="separator"></div>
+              <button type="button" class="dropdown-item" id="trash-bin-button" role="menuitem">
+                <span class="di-title">最近删除 / 撤销恢复</span>
+                <span class="di-sub">保留 7 天删除快照，支持原 ID 还原</span>
+              </button>
+              <button type="button" class="dropdown-item" id="download-template" role="menuitem">
+                <span class="di-title">下载账号 CSV 模板</span>
+              </button>
+              <button type="button" class="dropdown-item" id="usage-template" role="menuitem">
+                <span class="di-title">下载用量 CSV 模板</span>
+              </button>
+            </div>
+          </div>
+          <button type="button" class="button primary" id="add-button">
+            <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            <span>新增账号</span>
+          </button>
+          <input type="file" id="csv-file" accept=".csv,text/csv" hidden>
+          <input type="file" id="usage-csv-file" accept=".csv,text/csv" hidden>
+        </div>
+      </header>
+
+      <div class="notice" id="chrome-notice" hidden>未检测到 Google Chrome。安装后重新打开工作台即可启动独立窗口。</div>
+      <p id="feedback" class="feedback sr-only-feedback" role="status" aria-live="polite"></p>
+
+      <section class="kpi-strip" aria-label="工作台概览">
+        <button type="button" class="kpi-card" data-kpi-view="all">
+          <div class="kpi-top">
+            <span class="kpi-label">全部账号资产</span>
+            <span class="kpi-icon" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+          </div>
+          <div class="kpi-mid">
+            <strong class="kpi-value" id="kpi-total">—</strong>
+            <span class="kpi-chip" id="kpi-total-chip"></span>
+          </div>
+          <div class="kpi-sub-row">
+            <span class="kpi-sub" id="kpi-total-sub">加载中…</span>
+          </div>
+        </button>
+        <button type="button" class="kpi-card" data-kpi-view="rt_ready">
+          <div class="kpi-top">
+            <span class="kpi-label">RT 授权与可用率</span>
+            <span class="kpi-icon" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></span>
+          </div>
+          <div class="kpi-mid">
+            <strong class="kpi-value kpi-positive" id="kpi-rt">—</strong>
+            <span class="kpi-chip" id="kpi-rt-chip"></span>
+          </div>
+          <div class="kpi-sub-row">
+            <span class="kpi-mini-bar" aria-hidden="true"><i id="kpi-rt-bar"></i></span>
+            <span class="kpi-sub" id="kpi-rt-sub">加载中…</span>
+          </div>
+        </button>
+        <button type="button" class="kpi-card" data-kpi-view="running">
+          <div class="kpi-top">
+            <span class="kpi-label">独立 Chrome 运行中</span>
+            <span class="kpi-icon" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></span>
+          </div>
+          <div class="kpi-mid">
+            <strong class="kpi-value" id="kpi-running">—</strong>
+            <span class="kpi-chip is-info" id="kpi-running-chip">隔离 Profile</span>
+          </div>
+          <div class="kpi-sub-row">
+            <span class="kpi-sub" id="kpi-running-sub">隔离 Profile 互不串号</span>
+          </div>
+        </button>
+        <button type="button" class="kpi-card" data-kpi-view="review">
+          <div class="kpi-top">
+            <span class="kpi-label">待核对与付款资料</span>
+            <span class="kpi-icon" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg></span>
+          </div>
+          <div class="kpi-mid">
+            <strong class="kpi-value kpi-warn" id="kpi-review">—</strong>
+            <span class="kpi-chip is-warn" id="kpi-review-chip"></span>
+          </div>
+          <div class="kpi-sub-row">
+            <span class="kpi-sub" id="kpi-review-sub">加载中…</span>
+          </div>
+        </button>
+      </section>
+
+      <section class="sheet" aria-label="账号列表">
+        <div class="table-toolbar">
+          <div class="toolbar-row-primary">
+            <label class="search">
+              <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="search" id="search" aria-label="搜索账号" placeholder="搜索邮箱、名称、分组、标签、备注、订阅或家庭组">
+              <button type="button" class="kbd-trigger" id="cmd-palette-btn" title="快速命令与直达任意账号 (Ctrl+K)">Ctrl+K</button>
+            </label>
+            <div class="account-filters">
+              <select id="region-filter" aria-label="按账号地区筛选"><option value="">全部地区</option></select>
+              <select id="expiry-filter" aria-label="按订阅到期筛选">
+                <option value="">全部到期</option><option value="active">未到期</option>
+                <option value="expired">已到期</option><option value="unknown">到期未记录</option>
+              </select>
+              <label class="filter-chip-check" title="仅显示已填写备注的账号">
+                <input type="checkbox" id="notes-only-filter">
+                <span>仅有备注</span>
+              </label>
+              <button type="button" class="mini-btn family-toggle-btn" id="family-view-toggle" title="按 Google 家庭组折叠分组展示，支持手动调 1–6 号组位">
+                <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>
+                <span>家庭组视图</span>
+              </button>
+              <button type="button" class="mini-btn" id="reset-filters-btn" hidden title="清除当前筛选条件，恢复查看全部">重置筛选</button>
+              <select id="sort-select" aria-label="排序方式">
+                <option value="imported_desc">排序：最近导入优先（新→旧）</option>
+                <option value="imported_asc">排序：最早导入优先（旧→新）</option>
+                <option value="email_asc">排序：邮箱 A→Z</option>
+                <option value="stale_first">排序：最久未打开（养号优先）</option>
+                <option value="recent_open">排序：最近打开优先</option>
+                <option value="expiry_soon">排序：订阅最早到期</option>
+                <option value="quota_low">排序：反重力额度从低到高</option>
+                <option value="quota_high">排序：反重力额度从高到低</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="filter-mode-strip filter-mode-only">
+            <select id="status-filter" aria-label="按状态与验证方式筛选">
+              <option value="">全部状态 / 验证方式</option>
+              <option value="available">已验证可用</option>
+              <option value="needs_verification_clean">未验证接码（排除人脸/无法降级）</option>
+              <option value="blocker_face">未验证人脸</option>
+              <option value="blocker_no_downgrade">仅扫码验证（无法降级）</option>
+              <option value="needs_verification">待验证（全部）</option>
+              <option value="blocker_birthday">卡点：缺生日</option>
+              <option value="restricted">已封号/停用</option>
+              <option value="ineligible">资格/地区不符</option>
+              <option value="unknown">未核对</option>
+            </select>
+            <select id="payment-filter" aria-label="按付款资料状态筛选">
+              <option value="">全部付款资料</option>
+              <option value="has_profile">已有付款资料</option>
+              <option value="no_profile">无付款资料</option>
+              <option value="unknown">付款资料未检测</option>
+            </select>
+            <select id="subscription-filter" aria-label="按订阅筛选"><option value="">全部订阅</option></select>
+            <select id="family-role-filter" aria-label="按家庭组角色筛选">
+              <option value="">全部家庭组角色</option>
+              <option value="manager">家庭组母号</option>
+              <option value="member">家庭组子号</option>
+              <option value="none">未入家庭组</option>
+            </select>
+            <select id="custom-group-filter" aria-label="按账号分组筛选"><option value="">全部账号分组</option></select>
+            <select id="tag-filter" aria-label="按标签筛选"><option value="">全部标签</option></select>
+          </div>
+
+          <div class="table-tools">
+            <div class="table-tools-left">
+              <div class="auto-quota-bar" id="auto-quota-bar">
+                <button type="button" class="auto-quota-pill" id="auto-quota-toggle-btn" title="点击暂停或恢复每 8 分钟自动刷新全部可用账号额度（0 Token 纯额度接口）">⟳ 自动刷额 8m</button>
+                <button type="button" class="quota-refresh-btn" id="auto-quota-now-btn" aria-label="立即刷新全部可用账号额度" title="立即执行一轮轻量额度刷新（0 Token）">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                </button>
+              </div>
+              <label class="auto-float-toggle" title="打开独立 Chrome 或发起网页授权时，自动在屏幕右上角弹出该账号的小浮窗">
+                <input type="checkbox" id="auto-floating-toggle" checked>
+                <span>弹小浮窗</span>
+              </label>
+              <label class="auto-float-toggle" title="点击「授权」拉起独立 Chrome 后，自动按页面依次填入邮箱、密码、实时 2FA 与辅助邮箱（遇人机验证自动暂停）">
+                <input type="checkbox" id="auto-fill-toggle" checked>
+                <span>授权自动填登录</span>
+              </label>
+            </div>
+            <div class="table-tools-right">
+              <button type="button" class="mini-btn" id="trash-quick-btn" hidden title="查看最近 7 天内删除并可撤销恢复的账号">回收站 (0)</button>
+              <button type="button" class="mini-btn" id="density-toggle-btn" title="切换舒适 / 紧凑行距（紧凑模式一屏可看更多账号）">紧凑视图</button>
+              <button type="button" class="mini-btn" id="column-toggle-btn" aria-haspopup="menu" aria-expanded="false" title="自定义显示或隐藏低频列">列显示 ▾</button>
+              <span class="table-hint-tip" title="支持 Shift+点击复选框连选、右键任意行唤出快捷菜单、双击备注原地编辑、Ctrl+K 快速跳转">Shift 连选 · 右键菜单</span>
+            </div>
+          </div>
+        </div>
+        <div id="batch-select-bar" class="batch-select-bar" hidden>
+          <span id="batch-select-count" class="batch-select-count">已勾选 0 个账号</span>
+          <div class="batch-select-actions">
+            <button type="button" class="mini-btn" id="sel-batch-auto-oauth">后台自动授权</button>
+            <button type="button" class="mini-btn" id="sel-probe-verify-method">探测验证方式</button>
+            <button type="button" class="mini-btn" id="sel-queue-enqueue">加入验证队列</button>
+            <button type="button" class="mini-btn" id="sel-assign-group">移入分组</button>
+            <button type="button" class="mini-btn" id="sel-assign-family">分配家庭组</button>
+            <button type="button" class="mini-btn" id="sel-assign-proxy">分配代理池</button>
+            <button type="button" class="mini-btn" id="sel-batch-settings">统一启动页/网络</button>
+            <button type="button" class="mini-btn" id="sel-batch-check">批量测 RT</button>
+            <button type="button" class="mini-btn" id="sel-batch-probe">批量测地区/付款/家庭</button>
+            <button type="button" class="mini-btn" id="sel-batch-birthday">批量补填生日</button>
+            <button type="button" class="mini-btn" id="sel-batch-export">批量导出 / AGY</button>
+            <button type="button" class="mini-btn danger-mini" id="sel-batch-delete">批量删除</button>
+            <button type="button" class="mini-btn" id="sel-clear">取消勾选</button>
+          </div>
+        </div>
+        <div class="table-scroll" id="table-scroll">
+          <table>
+            <colgroup>
+              <col class="check-col"><col class="account-col"><col class="service-col">
+              <col class="connection-col"><col class="browser-col"><col class="quota-col">
+              <col class="action-col">
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col" class="check-heading"><input type="checkbox" id="select-all-rows" aria-label="全选当前列表"></th>
+                <th scope="col"><button type="button" class="th-sort-btn" data-sort-col="account" title="点击按邮箱 / 导入时间切换排序">账号 / 快捷凭证 <span class="th-sort-arrow" aria-hidden="true"></span></button></th>
+                <th scope="col">状态 · 权益 · 付款与分组</th>
+                <th scope="col" data-col-key="proxy">代理出口</th>
+                <th scope="col" data-col-key="browser"><button type="button" class="th-sort-btn" data-sort-col="browser" title="点击按最近打开 / 最久未打开切换排序">浏览器 <span class="th-sort-arrow" aria-hidden="true"></span></button></th>
+                <th scope="col" data-col-key="quota"><button type="button" class="th-sort-btn" data-sort-col="quota" title="点击按反重力额度 / 到期时间切换排序">反重力额度 / 订阅 <span class="th-sort-arrow" aria-hidden="true"></span></button></th>
+                <th scope="col" class="actions-heading">操作</th>
+              </tr>
+            </thead>
+            <tbody id="account-list"></tbody>
+          </table>
+        </div>
+        <div id="empty" class="empty" hidden>
+          <div class="empty-symbol" aria-hidden="true">▤</div>
+          <h2 id="empty-title"></h2>
+          <p id="empty-detail"></p>
+          <button type="button" class="button" id="empty-action"></button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 账号详情 / 编辑弹窗 -->
+  <dialog id="account-dialog" class="account-dialog" aria-labelledby="dialog-title">
+    <form id="account-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="dialog-title">新增账号</h2>
+          <p id="dialog-subtitle" class="view-count"></p>
+        </div>
+        <button type="button" id="close-dialog" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="form-body">
+        <div class="form-section-title full">基础信息</div>
+        <label class="full">账号邮箱
+          <div class="input-with-actions">
+            <input name="email" required type="email" autocomplete="off" placeholder="name@example.com">
+            <button type="button" class="mini-btn" id="unlock-form-email" hidden title="解锁修改邮箱（自动保留原 Profile、密码、2FA 与历史额度）">修改邮箱</button>
+            <button type="button" class="mini-btn" id="copy-form-email" title="复制邮箱">复制</button>
+          </div>
+          <span id="form-email-hint" class="cell-secondary" hidden>已解锁修改邮箱：保存后保留原浏览器 Profile 与加密凭据，若该号已存 RT 建议同步核验。</span>
+        </label>
+        <label>显示名称
+          <input name="name" type="text" autocomplete="off" placeholder="可选，将同步到 Chrome 窗口名">
+        </label>
+        <label>标签
+          <input name="tags" type="text" autocomplete="off" placeholder="如 主力、日本、养号">
+        </label>
+        <label>账号分组（区分自己/别人的号）
+          <input name="accountGroup" id="detail-account-group" type="text" list="custom-group-datalist" autocomplete="off" placeholder="留空表示未分组，可选或直接输新组名">
+        </label>
+        <label>账号地区<input name="region" type="text" placeholder="如 美国 / 日本"></label>
+        <label>窗口区分色
+          <div class="color-row">
+            <select id="profile-color-preset">
+              <option value="">自动分配</option>
+              <option value="#165e52">深青绿</option>
+              <option value="#2563eb">宝蓝色</option>
+              <option value="#7c3aed">紫罗兰</option>
+              <option value="#c2410c">暖橙红</option>
+              <option value="#0f766e">青碧色</option>
+              <option value="#be123c">玫瑰红</option>
+              <option value="#4d7c0f">橄榄绿</option>
+              <option value="#b45309">琥珀金</option>
+            </select>
+            <input name="profileColor" type="hidden">
+            <span id="profile-color-swatch" class="color-swatch" aria-hidden="true"></span>
+          </div>
+        </label>
+        <label>默认启动页
+          <select id="launch-url-preset">
+            <option value="">跟随全局默认设置</option>
+            <option value="https://accounts.google.com/ServiceLogin?hl=zh-CN&amp;continue=https%3A%2F%2Fwww.google.com%2F%3Fhl%3Dzh-CN">Google 网页登录页（新号首次登录）</option>
+            <option value="restore">恢复上次标签页</option>
+            <option value="https://mail.google.com/">Gmail 邮箱</option>
+            <option value="https://www.youtube.com/">YouTube</option>
+            <option value="https://antigravity.google/">Antigravity</option>
+            <option value="https://aistudio.google.com/">Google AI Studio</option>
+            <option value="__custom__">自定义网址…</option>
+          </select>
+        </label>
+        <label id="launch-url-custom-wrap" hidden>自定义启动网址
+          <input name="launchUrl" type="url" autocomplete="off" placeholder="https://...">
+        </label>
+
+        <div class="form-section-title full">浏览器内核与底层 C++ 指纹隔离（Canvas / WebGL / Audio / CPU / 内存 / 字体 / 时区）</div>
+        <label class="full">浏览器内核（单账号独立隔离，切内核绝不覆盖正版 Chrome 旧登录态）
+          <select name="browserEngine" id="account-browser-engine">
+            <option value="chrome">正版 Google Chrome（默认，完整保留现有登录态）</option>
+            <option value="shardx">🧬 ShardX C++ 指纹内核 158（独立目录 profiles/&lt;id&gt;--shardx，全项真硬件指纹）</option>
+          </select>
+        </label>
+        <div id="fp-config-box" class="full fp-box" hidden>
+          <p class="fp-safety-note" id="fp-safety-note">✓ 使用独立目录 profiles/&lt;id&gt;--shardx，与正版 Chrome 158 的 Cookie 完全硬隔离；底层 C++ 改写，零 JS 注入痕迹。</p>
+          <div class="fp-grid">
+            <label class="full">显卡 / 硬件模板（WebGL / WebGPU / Audio 完整真机配置）
+              <select name="fpTemplate" id="fp-template-select"></select>
+            </label>
+            <label>CPU 核数
+              <select name="fpCpu" id="fp-cpu-select">
+                <option value="0">自动（跟随模板）</option>
+                <option value="4">4 核</option>
+                <option value="6">6 核</option>
+                <option value="8">8 核</option>
+                <option value="12">12 核</option>
+                <option value="16">16 核</option>
+              </select>
+            </label>
+            <label>设备内存
+              <select name="fpMemory" id="fp-memory-select">
+                <option value="0">自动（跟随模板）</option>
+                <option value="4">4 GB</option>
+                <option value="8">8 GB</option>
+              </select>
+            </label>
+            <label>系统时区（ICU Timezone）
+              <select name="fpTimezone" id="fp-timezone-select"></select>
+            </label>
+            <label>浏览器语言（Locale）
+              <select name="fpLang" id="fp-lang-select"></select>
+            </label>
+            <label class="full">指纹噪声种子（控制 Canvas / WebGL / Audio / 字体 / ClientRects 固定偏移）
+              <div class="input-with-actions">
+                <input name="fpSeed" id="fp-seed-input" type="number" min="0" max="2147483647" placeholder="0 = 按账号 ID 稳定自动生成">
+                <button type="button" class="mini-btn" id="fp-randomize-btn">🎲 随机换一套指纹</button>
+              </div>
+            </label>
+          </div>
+          <div class="fp-summary-bar" id="fp-preview-summary">正在读取指纹预览…</div>
+        </div>
+
+        <div class="form-section-title full">网络与独立代理（真正生效于该号 Chrome 与 RT 同步）</div>
+        <label>代理模式
+          <select name="networkMode" id="network-mode-select">
+            <option value="system">跟随本机代理（自动读系统代理/Clash）</option>
+            <option value="direct">强制直连（不走任何代理）</option>
+            <option value="proxy">独立代理 IP（HTTP / SOCKS5）</option>
+          </select>
+        </label>
+        <label>出口地区
+          <input name="exitRegion" type="text" placeholder="测试代理后可自动识别">
+        </label>
+        <div id="proxy-config-box" class="full proxy-box" hidden>
+          <label class="full">从代理池选择（推荐，统一管理与测速）
+            <select id="account-proxy-pool-select" name="proxyId">
+              <option value="">不使用代理池（下方手动填写独立代理）</option>
+            </select>
+          </label>
+          <label class="full" id="manual-proxy-wrap">手动独立代理地址（DPAPI 加密保存，支持 HTTP / SOCKS5 与账密）
+            <div class="input-with-actions">
+              <input id="secret-proxy-url" type="password" autocomplete="off" spellcheck="false"
+                placeholder="http://用户:密码@IP:端口 或 socks5://用户:密码@IP:端口 或 IP:端口:用户:密码">
+              <button type="button" class="mini-btn" id="toggle-proxy-vis">显示</button>
+            </div>
+          </label>
+          <div class="proxy-tools">
+            <button type="button" class="mini-btn" id="detect-local-proxies">读取本机代理</button>
+            <select id="local-proxy-presets" hidden aria-label="选择本机代理预设"></select>
+          </div>
+        </div>
+        <div class="full proxy-test-bar">
+          <button type="button" class="mini-btn" id="test-proxy-btn">测试当前出口与延迟</button>
+          <span id="proxy-test-result" class="cell-secondary inline-status"></span>
+        </div>
+
+        <div class="form-section-title full">安全凭据与 2FA（DPAPI 加密存储，仅在此详情页可见）</div>
+        <div class="full secrets-box">
+          <label class="full">账号登录密码
+            <div class="input-with-actions">
+              <input id="secret-password" type="password" autocomplete="off" placeholder="可选，仅加密保存在本机">
+              <button type="button" class="mini-btn" id="toggle-password-vis">显示</button>
+              <button type="button" class="mini-btn" id="copy-password">复制</button>
+            </div>
+          </label>
+
+          <div id="totp-live-card" class="totp-card" hidden>
+            <div class="totp-left">
+              <span class="totp-caption">2FA 实时动态验证码</span>
+              <div class="totp-code-row">
+                <span id="totp-live-code" class="totp-code">--- ---</span>
+                <span id="totp-live-rem" class="totp-rem">30s</span>
+              </div>
+              <div class="totp-bar-track"><div id="totp-bar-fill" class="totp-bar-fill"></div></div>
+            </div>
+            <div class="totp-actions">
+              <button type="button" class="button primary" id="copy-totp-code">复制验证码</button>
+            </div>
+          </div>
+
+          <label class="full">2FA 原密钥（支持 Base32 密钥或 otpauth:// 链接，可随时取出复制）
+            <div class="input-with-actions">
+              <input id="secret-totp" type="password" autocomplete="off" spellcheck="false"
+                placeholder="如 JBSWY3DPEHPK3PXP 或 otpauth://totp/...">
+              <button type="button" class="mini-btn" id="toggle-totp-vis">显示</button>
+              <button type="button" class="mini-btn" id="copy-totp-secret">复制密钥</button>
+            </div>
+          </label>
+
+          <label class="full">备用恢复码（可选，DPAPI 加密）
+            <textarea id="secret-recovery-codes" rows="2" spellcheck="false" placeholder="每行一个 8 位备用码"></textarea>
+          </label>
+
+          <label class="full">Refresh Token / RT（可选，支持新建或编辑时一并录入，保存时自动核验归属邮箱）
+            <div class="input-with-actions">
+              <input id="secret-rt-input" type="password" autocomplete="off" spellcheck="false" placeholder="可选，1//0f...（留空不改动现有 RT）">
+              <button type="button" class="mini-btn" id="toggle-form-rt-vis">显示</button>
+              <button type="button" class="mini-btn" id="verify-form-rt-btn" title="联网核验该 RT 实际归属的 Google 邮箱">核验归属</button>
+            </div>
+            <span id="form-rt-verify-status" class="cell-secondary" hidden></span>
+          </label>
+        </div>
+
+        <div class="form-section-title full">状态与订阅记录</div>
+        <label>反重力状态
+          <select name="antigravityState">
+            <option value="unknown">未核对</option><option value="available">可用</option>
+            <option value="needs_verification">待验证</option><option value="ineligible">资格不符</option>
+            <option value="restricted">服务受限</option>
+          </select>
+        </label>
+        <label>反重力核对日期<input name="antigravityCheckedOn" type="date"></label>
+        <label>RT 授权状态（手工备用）
+          <select name="authorization">
+            <option value="unknown">未核对</option><option value="unconnected">未授权</option>
+            <option value="authorized">已授权</option><option value="needs_review">需重新授权</option>
+          </select>
+        </label>
+        <label>两步验证
+          <select name="twoFactor">
+            <option value="unknown">未核对</option><option value="enabled">已开启</option><option value="disabled">未开启</option>
+          </select>
+        </label>
+        <label class="full">辅助邮箱
+          <div class="input-with-actions">
+            <input name="recoveryEmail" type="text" inputmode="email" autocomplete="off" placeholder="可选">
+            <button type="button" class="mini-btn" id="copy-recovery-email">复制</button>
+          </div>
+        </label>
+        <label>订阅
+          <input name="subscription" type="text" autocomplete="off" placeholder="如 Google AI Pro">
+        </label>
+        <label>订阅到期日<input name="subscriptionExpires" type="date"></label>
+        <label>核对日期<input name="checkedOn" type="date"></label>
+        <div id="detail-age-row" class="full detail-age-row" hidden>
+          <span class="detail-age-label">年龄验证状态</span>
+          <span id="detail-age-badge" class="chip">未检测</span>
+          <span id="detail-age-note" class="cell-secondary">不影响反重力正常使用</span>
+          <button type="button" class="mini-btn" id="detail-age-open-btn">打开年龄验证页</button>
+        </div>
+        <div id="detail-payment-row" class="full detail-age-row" hidden>
+          <span class="detail-age-label">付款资料状态</span>
+          <span id="detail-payment-badge" class="chip">未检测</span>
+          <span id="detail-payment-note" class="cell-secondary">Google Payments 付款中心</span>
+          <button type="button" class="mini-btn" id="detail-payment-open-btn">打开付款资料页</button>
+        </div>
+        <label class="full">备注<textarea name="notes" rows="2"></textarea></label>
+
+        <div class="form-section-title full">家庭组归属与组位（1–6 号位，支持自动探测或手动调位）</div>
+        <label>家庭组名称
+          <input name="familyGroupName" id="detail-family-name" type="text" list="family-group-datalist" autocomplete="off" placeholder="留空表示未分组，输入或选已有组名">
+          <datalist id="family-group-datalist"></datalist>
+        </label>
+        <input name="familyGroupId" id="detail-family-id" type="hidden">
+        <label>组内角色
+          <select name="familyRole" id="detail-family-role">
+            <option value="">未设置</option>
+            <option value="manager">👑 管理员（母号）</option>
+            <option value="member">成员（子号）</option>
+          </select>
+        </label>
+        <label>组位（1–6）
+          <select name="familySlot" id="detail-family-slot">
+            <option value="0">自动 / 未指定</option>
+            <option value="1">1 号位</option>
+            <option value="2">2 号位</option>
+            <option value="3">3 号位</option>
+            <option value="4">4 号位</option>
+            <option value="5">5 号位</option>
+            <option value="6">6 号位</option>
+          </select>
+        </label>
+
+        <div id="profile-maintenance" class="full maintenance-box" hidden>
+          <div class="maintenance-left">
+            <button type="button" class="mini-btn" id="verify-antigravity-from-detail" title="打开该账号的 Cloud Console 验证页并自动开启 google-qr-sms-helper 插件">验证反重力</button>
+            <button type="button" class="mini-btn" id="probe-family-from-detail" title="后台只读探测该账号的 Google 家庭组成员列表并弹出拉入确认框">👨‍👩‍👧 探测家庭组</button>
+            <button type="button" class="mini-btn" id="copy-proxy-from-detail" title="一键复制该账号解密后的独立代理连接串（socks5/http）">复制代理</button>
+            <button type="button" class="mini-btn" id="test-fingerprint-from-detail" title="在该账号独立浏览器中打开 BrowserScan 实测 Canvas / WebGL / Audio / CPU / 时区真实指纹">🧬 测指纹</button>
+            <button type="button" class="mini-btn" id="open-fivesim-from-detail" title="打开 5sim 接码面板（默认印度尼西亚 + Virtual66 + Google）一键取号收码">5sim 接码</button>
+            <button type="button" class="mini-btn" id="open-age-verify-from-detail" title="在该账号独立 Chrome 打开 myaccount.google.com/age-verification 查看或完成年龄验证">年龄验证页</button>
+            <button type="button" class="mini-btn" id="open-country-form-from-detail" title="在该账号独立 Chrome 打开 Google 国家/地区关联修改申请页">改区申请页</button>
+            <button type="button" class="mini-btn" id="copy-bundle-from-detail" title="一键复制：邮箱----密码----2FA密钥----辅助邮箱（不含 RT）">复制全套</button>
+            <button type="button" class="mini-btn" id="copy-bundle-rt-from-detail" title="一键复制：邮箱----密码----2FA密钥----辅助邮箱----RT">复制全套+RT</button>
+            <button type="button" class="mini-btn" id="open-floating-from-detail">弹出小浮窗</button>
+            <button type="button" class="mini-btn" id="open-profile-dir-btn">打开 Profile 目录</button>
+            <button type="button" class="mini-btn" id="clean-cache-btn">清理浏览器缓存</button>
+            <span id="maintenance-status" class="cell-secondary inline-status"></span>
+          </div>
+          <button type="button" class="text-button danger" id="delete-account-btn">删除此账号…</button>
+        </div>
+      </div>
+      <footer class="dialog-actions">
+        <p id="form-error" class="form-error" role="alert"></p>
+        <button type="button" class="button" id="cancel-account">取消</button>
+        <button type="submit" class="button primary" id="save-account">保存</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 删除账号二次确认 -->
+  <dialog id="delete-dialog" class="storage-dialog" aria-labelledby="delete-title">
+    <form id="delete-form">
+      <header class="dialog-header">
+        <h2 id="delete-title">确认删除账号</h2>
+        <button type="button" id="delete-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="storage-body">
+        <p id="delete-desc"></p>
+        <label class="checkbox-line">
+          <input type="checkbox" id="delete-remove-profile">
+          <span>同时删除本地 Chrome Profile 目录（会清除该窗口登录态并释放磁盘空间）</span>
+        </label>
+        <p id="delete-error" class="form-error"></p>
+      </div>
+      <footer class="dialog-actions">
+        <button type="button" class="button" id="delete-cancel">取消</button>
+        <button type="submit" class="button danger-btn" id="delete-confirm">确认删除</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 用量历史弹窗 -->
+  <dialog id="usage-dialog" class="usage-dialog" aria-labelledby="usage-title">
+    <form id="usage-form">
+      <header class="dialog-header">
+        <div><h2 id="usage-title">额度与用量</h2><p id="usage-account" class="view-count"></p></div>
+        <button type="button" id="usage-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="usage-body">
+        <div class="usage-history" id="usage-history" aria-live="polite"></div>
+        <div class="form-body usage-inputs">
+          <label>记录类型
+            <select name="kind"><option value="quota">额度快照</option><option value="token">Token 用量</option></select>
+          </label>
+          <label>记录时间（本地）<input name="observedAt" type="datetime-local" required></label>
+          <fieldset data-kind="quota" class="usage-fields full">
+            <label class="full">模型组<input name="group" type="text" placeholder="如 Gemini 或 Claude / GPT"></label>
+            <label>5 小时剩余（%）<input name="fivePercent" type="number" min="0" max="100" step="any"></label>
+            <label>5 小时重置<input name="fiveReset" type="datetime-local"></label>
+            <label>周剩余（%）<input name="weekPercent" type="number" min="0" max="100" step="any"></label>
+            <label>周重置<input name="weekReset" type="datetime-local"></label>
+          </fieldset>
+          <fieldset data-kind="token" class="usage-fields full" hidden disabled>
+            <label>总 Token<input name="total" type="text" inputmode="numeric" pattern="[0-9]+"></label>
+            <label>记录 ID<input name="recordId" type="text" placeholder="自动生成，可用来源 ID 覆盖"></label>
+            <label>输入 Token<input name="input" type="text" inputmode="numeric" pattern="[0-9]+"></label>
+            <label>输出 Token<input name="output" type="text" inputmode="numeric" pattern="[0-9]+"></label>
+            <label>缓存 Token<input name="cached" type="text" inputmode="numeric" pattern="[0-9]+"></label>
+            <label>推理 Token<input name="thinking" type="text" inputmode="numeric" pattern="[0-9]+"></label>
+          </fieldset>
+        </div>
+      </div>
+      <footer class="dialog-actions">
+        <p id="usage-feedback" class="form-error" role="status"></p>
+        <button type="button" id="usage-cancel" class="button">关闭</button>
+        <button type="submit" id="usage-save" class="button primary">保存记录</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- RT 凭据与 CPA 导出弹窗 -->
+  <dialog id="rt-dialog" class="rt-dialog" aria-labelledby="rt-title">
+    <form id="rt-form">
+      <header class="dialog-header">
+        <div><h2 id="rt-title">RT 凭据</h2><p id="rt-account" class="view-count"></p></div>
+        <button type="button" id="rt-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <div id="rt-status" class="rt-status" aria-live="polite"></div>
+        <div id="rt-actions" class="rt-actions"></div>
+
+        <section id="rt-oauth-box" class="rt-section rt-oauth-active" hidden>
+          <h3>正在等待浏览器完成 Google 授权…</h3>
+          <p id="rt-oauth-hint" class="cell-secondary"></p>
+          <div class="rt-row rt-row-start">
+            <button type="button" class="mini-btn" id="rt-oauth-copy-url">复制授权链接</button>
+            <button type="button" class="mini-btn danger-outline" id="rt-oauth-cancel">取消授权</button>
+          </div>
+          <div class="input-with-actions">
+            <input id="rt-oauth-manual-url" type="text" spellcheck="false" autocomplete="off"
+              placeholder="若浏览器未自动回跳，可粘贴地址栏里的 http://localhost:... 回调链接">
+            <button type="button" class="mini-btn" id="rt-oauth-manual-submit">提交回调</button>
+          </div>
+        </section>
+
+        <section id="rt-import" class="rt-section">
+          <h3>导入刷新令牌</h3>
+          <p class="cell-secondary">接受 antigravity_tokens.json、CPA auth JSON、Google 安装型凭据 JSON，或「邮箱:RT / 邮箱：RT / 邮箱----RT / 邮箱,RT / 裸 RT」文本行。</p>
+          <textarea id="rt-paste" rows="5" spellcheck="false" placeholder='{"accounts":[{"email":"name@example.com","refresh_token":"1//0f..."}]}&#10;或每行：name@example.com:1//0f...'></textarea>
+          <label class="checkbox-line">
+            <input type="checkbox" id="rt-verify-identity" checked>
+            <span><strong>导入 / 保存前自动联网核验 RT 真实归属邮箱</strong>（防传错号、串号，裸 RT 也能自动匹配账号）</span>
+          </label>
+          <label id="rt-autocreate-wrap" class="checkbox-line">
+            <input type="checkbox" id="rt-auto-create" checked>
+            <span>工作台里还没有该邮箱时，自动新建账号并绑定 RT</span>
+          </label>
+          <div id="rt-mismatch-panel" class="rt-mismatch-panel" hidden></div>
+          <div class="rt-row">
+            <button type="button" class="button" id="rt-file-button">选择 JSON / TXT 文件</button>
+            <input type="file" id="rt-file" accept=".json,.txt,application/json,text/plain" hidden>
+            <button type="button" class="button primary" id="rt-import-run">解析并保存</button>
+          </div>
+        </section>
+
+        <section id="rt-manual" class="rt-section">
+          <h3>手填一条</h3>
+          <div class="rt-manual-grid">
+            <label>签发方
+              <select id="rt-client-label">
+                <option value="antigravity">Antigravity 客户端</option>
+                <option value="custom">自定义 client_id</option>
+              </select>
+            </label>
+            <label class="rt-custom" hidden>client_id
+              <input id="rt-client-id" type="text" autocomplete="off" spellcheck="false" placeholder="xxxx.apps.googleusercontent.com">
+            </label>
+            <label class="rt-custom" hidden>client_secret
+              <input id="rt-client-secret" type="password" autocomplete="off" placeholder="输入 OAuth client_secret">
+            </label>
+            <label class="full">refresh_token
+              <textarea id="rt-token" rows="3" spellcheck="false" placeholder="1//0f..."></textarea>
+            </label>
+          </div>
+          <div class="rt-row">
+            <button type="button" class="button" id="rt-manual-verify">核验归属</button>
+            <button type="button" class="button primary" id="rt-manual-save">保存到当前账号</button>
+          </div>
+        </section>
+      </div>
+      <footer class="dialog-actions">
+        <p id="rt-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" id="rt-done" class="button primary">完成</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 批量拉额度 / 刷 RT 弹窗 -->
+  <dialog id="batch-dialog" class="rt-dialog" aria-labelledby="batch-title">
+    <form id="batch-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="batch-title">批量测 RT / 验证状态 / 拉额度</h2>
+          <p class="view-count">串行低频执行，每个账号自动走各自配置的代理出口，一次检测出反重力验证状态、会员等级与额度。</p>
+        </div>
+        <div class="dialog-head-actions">
+          <button type="button" class="mini-btn bg-min-btn" id="batch-bg-btn" data-bg-task="batch_rt" hidden title="收起弹窗继续在后台执行，主界面可正常操作">后台运行</button>
+          <button type="button" id="batch-close" class="icon-button" aria-label="关闭">×</button>
+        </div>
+      </header>
+      <div class="rt-body">
+        <div class="rt-manual-grid">
+          <label>执行任务
+            <select id="batch-mode">
+              <option value="check" selected>批量测 RT + 反重力验证状态 + 拉额度（推荐）</option>
+              <option value="quota">仅批量拉取 Antigravity 额度</option>
+              <option value="refresh">仅批量刷新 RT 校验令牌活性</option>
+            </select>
+          </label>
+          <label>目标范围
+            <select id="batch-scope">
+              <option value="selected">仅已勾选且有 RT 的账号</option>
+              <option value="filtered" selected>当前筛选列表中有 RT 的账号</option>
+              <option value="all">全部已有 RT 的账号</option>
+            </select>
+          </label>
+          <label>账号间隔（防风控节流）
+            <select id="batch-delay">
+              <option value="1000">1.0 秒</option>
+              <option value="1500" selected>1.5 秒（推荐）</option>
+              <option value="3000">3.0 秒（保守）</option>
+            </select>
+          </label>
+          <div class="batch-stat-box">
+            <span class="rt-key">预计处理</span>
+            <span id="batch-target-count" class="rt-value">0 个账号</span>
+          </div>
+        </div>
+        <label class="checkbox-line">
+          <input type="checkbox" id="batch-live-ping" checked>
+          <span><strong>发 1 条极简消息实测对话</strong>（仅消耗 1 token，专抓额度显示正常但实际已封号/停用的隐形封号）</span>
+        </label>
+        <div id="batch-progress-box" class="batch-progress" hidden>
+          <div class="batch-progress-head">
+            <span id="batch-progress-label">准备开始…</span>
+            <span id="batch-progress-num">0 / 0</span>
+          </div>
+          <div class="totp-bar-track"><div id="batch-progress-fill" class="totp-bar-fill"></div></div>
+        </div>
+        <div id="batch-log" class="batch-log" hidden></div>
+      </div>
+      <footer class="dialog-actions">
+        <p id="batch-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button" id="batch-cancel-run" hidden>停止</button>
+        <button type="button" class="button" id="batch-done">关闭</button>
+        <button type="button" class="button primary" id="batch-start">开始执行</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 批量导入账号弹窗（支持 cards-*.txt 卡密格式 & 标准 CSV） -->
+  <dialog id="import-dialog" class="rt-dialog" aria-labelledby="import-dialog-title">
+    <form id="import-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="import-dialog-title">批量导入账号</h2>
+          <p class="view-count">支持 cards-*.txt（邮箱----密码----2FA）与标准 CSV，密码和 2FA 自动 DPAPI 加密入库。</p>
+        </div>
+        <button type="button" id="import-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <div class="import-tabs" role="tablist">
+          <button type="button" class="import-tab is-active" data-import-tab="cards" role="tab" aria-selected="true">卡密 / TXT 批量导入（----）</button>
+          <button type="button" class="import-tab" data-import-tab="csv" role="tab" aria-selected="false">标准 CSV 表格导入</button>
+        </div>
+
+        <section id="import-pane-cards" class="rt-section">
+          <div class="import-pane-head">
+            <div>
+              <h3>粘贴账号行或选择 TXT / JSON 文件</h3>
+              <p class="cell-secondary">支持 <code>----</code>、<code>:</code>、<code>：</code>、Tab、竖线、逗号与 AGY JSON；支持 2–5 列自由组合并<strong>一并导入 RT</strong>（自动兼容含冒号密码与 otpauth://）。</p>
+            </div>
+            <button type="button" class="mini-btn" id="cards-file-btn">选择 .txt / .json</button>
+            <input type="file" id="cards-file" accept=".txt,.csv,.json,text/plain,application/json" hidden>
+          </div>
+          <textarea id="cards-paste" rows="6" spellcheck="false"
+            placeholder="alice@gmail.com----YourPassword----JBSWY3DPEHPK3PXP----backup@outlook.com----1//0f...&#10;bob@gmail.com:YourPassword:JBSWY3DPEHPK3PXP:backup@outlook.com&#10;carol@gmail.com：YourPassword：JBSWY3DPEHPK3PXP：1//0f..."></textarea>
+          <div class="import-meta-row">
+            <span id="cards-preview-count" class="cell-secondary inline-status">尚未粘贴账号行</span>
+          </div>
+          <label class="checkbox-line">
+            <input type="checkbox" id="cards-verify-rt" checked>
+            <span><strong>行内携带 RT 时自动联网核验归属邮箱</strong>（拦截串号/失效 RT，通过后自动标为「已授权」）</span>
+          </label>
+          <div class="import-defaults-grid">
+            <label>导入到账号分组（可选）
+              <input id="cards-default-group" type="text" list="custom-group-datalist" autocomplete="off" placeholder="留空不分组，可选或输新组名（如 朋友的号）">
+            </label>
+            <label>批量标签（可选）
+              <input id="cards-default-tags" type="text" autocomplete="off" placeholder="如 新批次、养号">
+            </label>
+            <label>账号地区（可选）
+              <input id="cards-default-region" type="text" autocomplete="off" placeholder="如 美国 / 日本">
+            </label>
+            <label>默认网络方式
+              <select id="cards-default-network">
+                <option value="system">跟随本机代理</option>
+                <option value="direct">强制直连</option>
+              </select>
+            </label>
+            <label>新账号浏览器内核
+              <select id="cards-default-engine">
+                <option value="">跟随全局设置</option>
+                <option value="chrome">正版 Google Chrome</option>
+                <option value="shardx">🧬 ShardX C++ 指纹内核 158</option>
+              </select>
+            </label>
+          </div>
+          <div id="cards-result-box" class="import-result-box" hidden>
+            <p id="cards-result-text" class="import-result-text"></p>
+            <div id="cards-rt-conflicts" class="rt-mismatch-panel" hidden></div>
+            <div class="import-result-actions">
+              <button type="button" class="button primary" id="cards-launch-oauth-first">拉起首号独立 Chrome 授权（带小浮窗）</button>
+              <button type="button" class="button" id="cards-open-float-first">仅打开首号小浮窗</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="import-pane-csv" class="rt-section" hidden>
+          <h3>从标准 CSV 文件批量导入</h3>
+          <p class="cell-secondary">适用于从本工具导出的账号备份或按模板整理的表格（现已支持可选 <code>RT</code> / <code>refresh_token</code> 列一并加密导入）。</p>
+          <label class="checkbox-line">
+            <input type="checkbox" id="csv-verify-rt" checked>
+            <span>CSV 包含 RT 列时，导入前自动联网核验归属邮箱</span>
+          </label>
+          <div class="rt-row rt-row-start">
+            <button type="button" class="button primary" id="csv-choose-btn">选择 CSV 文件导入</button>
+            <button type="button" class="button" id="csv-template-btn">下载账号 CSV 模板</button>
+          </div>
+        </section>
+      </div>
+      <footer class="dialog-actions">
+        <p id="import-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button" id="import-cancel">关闭</button>
+        <button type="button" class="button primary" id="cards-import-run">开始导入</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 全局统一设置与浏览器隔离弹窗 -->
+  <dialog id="settings-dialog" class="rt-dialog" aria-labelledby="settings-title">
+    <form id="settings-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="settings-title">全局统一设置与防关联配置</h2>
+          <p class="view-count">统一管理默认启动页、默认网络与浏览器防关联参数（所有未单独设置的账号自动继承）。</p>
+        </div>
+        <button type="button" id="settings-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <section class="rt-section">
+          <h3>界面主题配色与自定义主色调</h3>
+          <p class="cell-secondary">8 套预设高对比主题（5 浅 + 3 深）即时生效，并同步应用到置顶小浮窗；你也可以在任意底板下自选主强调色。</p>
+          <div id="settings-theme-grid" class="theme-picker-grid" role="radiogroup" aria-label="选择界面主题"></div>
+          <div class="accent-picker-row">
+            <div class="accent-picker-left">
+              <input type="color" id="set-custom-accent" class="accent-color-input" value="#0d7a66" aria-label="自定义主强调色">
+              <span><strong>自定义主强调色</strong>：<span id="set-custom-accent-label" class="mono-small">跟随所选主题默认色</span></span>
+            </div>
+            <button type="button" class="mini-btn" id="set-reset-accent">恢复主题默认色</button>
+          </div>
+        </section>
+
+        <section class="rt-section">
+          <h3>1. 统一默认启动页与网络方式</h3>
+          <div class="rt-manual-grid">
+            <label>全局默认启动页
+              <select id="set-launch-preset">
+                <option value="">Google 账号主页（默认）</option>
+                <option value="https://accounts.google.com/ServiceLogin?hl=zh-CN&amp;continue=https%3A%2F%2Fwww.google.com%2F%3Fhl%3Dzh-CN">Google 网页登录页</option>
+                <option value="restore">恢复上次标签页</option>
+                <option value="https://mail.google.com/">Gmail 邮箱</option>
+                <option value="https://www.youtube.com/">YouTube</option>
+                <option value="https://antigravity.google/">Antigravity</option>
+                <option value="https://aistudio.google.com/">Google AI Studio</option>
+                <option value="https://console.cloud.google.com/">Google Cloud Console</option>
+                <option value="__custom__">自定义网址…</option>
+              </select>
+            </label>
+            <label id="set-launch-custom-wrap" hidden>自定义默认启动网址
+              <input id="set-launch-custom" type="url" autocomplete="off" placeholder="https://...">
+            </label>
+            <label>批量覆盖网络方式
+              <select id="set-net-mode">
+                <option value="system">跟随本机代理</option>
+                <option value="direct">强制直连</option>
+                <option value="proxy">指定代理池节点</option>
+              </select>
+            </label>
+            <label id="set-proxy-wrap" hidden>指定代理池节点
+              <select id="set-proxy-id"></select>
+            </label>
+          </div>
+          <div class="rt-row rt-row-start">
+            <button type="button" class="mini-btn" id="set-apply-launch-all">将该启动页批量应用到勾选/全部账号</button>
+            <button type="button" class="mini-btn" id="set-apply-net-all">将该网络方式批量应用到勾选/全部账号</button>
+          </div>
+        </section>
+
+        <section class="rt-section">
+          <h3>2. 浏览器防关联与 C++ 真硬件指纹内核</h3>
+          <div id="set-shardx-status" class="shardx-status-card">正在检测 ShardX C++ 指纹内核 158…</div>
+          <div class="rt-manual-grid">
+            <label>新建 / 导入账号默认内核（绝不改动已有老账号）
+              <select id="set-default-engine">
+                <option value="chrome">正版 Google Chrome（默认）</option>
+                <option value="shardx">🧬 ShardX C++ 指纹内核 158（全项真硬件指纹）</option>
+              </select>
+            </label>
+            <label>ShardX 内核路径（留空自动识别同目录 runtime）
+              <input id="set-shardx-path" type="text" autocomplete="off" spellcheck="false" placeholder="留空自动识别 runtime/shardx-chromium/ShardX-Windows/chrome.exe">
+            </label>
+          </div>
+          <div class="rt-row rt-row-start">
+            <button type="button" class="mini-btn" id="set-apply-engine-sel">将所选内核批量应用到已勾选账号（老目录保留不覆盖）</button>
+          </div>
+          <label class="checkbox-line">
+            <input type="checkbox" id="set-webrtc-guard" checked>
+            <span><strong>防 WebRTC 泄露本机真实 IP</strong>（强烈推荐，强制 disable_non_proxied_udp）</span>
+          </label>
+          <label class="checkbox-line">
+            <input type="checkbox" id="set-vary-window" checked>
+            <span><strong>每号固定差异化窗口尺寸</strong>（按账号 ID 稳定分配，避免所有窗口同一分辨率）</span>
+          </label>
+          <label class="checkbox-line">
+            <input type="checkbox" id="set-match-lang">
+            <span>正版 Chrome 按账号/代理出口地区自动匹配语言（--lang，如美区 en-US / 日区 ja）</span>
+          </label>
+          <label class="rt-field-stack">正版 Chrome 自定义路径（可选，留空自动检测本机 Chrome）
+            <input id="set-chrome-path" type="text" autocomplete="off" spellcheck="false" placeholder="留空自动检测官方 Google Chrome">
+          </label>
+          <label class="checkbox-line">
+            <input type="checkbox" id="set-fp-seed">
+            <span>兼容旧版 Ungoogled Fingerprint-Chromium 参数（仅当你手动在上方填了旧内核路径时启用）</span>
+          </label>
+        </section>
+
+        <section class="rt-section">
+          <h3>3. 自动定时刷新额度与代理导出偏好</h3>
+          <div class="rt-manual-grid">
+            <label class="checkbox-line">
+              <input type="checkbox" id="set-auto-quota-enabled" checked>
+              <span><strong>后台定时自动刷新全部可用账号额度</strong>（0 Token 纯额度接口）</span>
+            </label>
+            <label>自动刷新周期（分钟，默认 8）
+              <input id="set-auto-quota-min" type="number" min="2" max="120" value="8">
+            </label>
+          </div>
+          <label class="checkbox-line">
+            <input type="checkbox" id="set-prefer-socks5">
+            <span>一键「复制代理」时，自动将 Proxy-Seller HTTP (:50100) 转换为 <code>socks5://...:50101</code></span>
+          </label>
+          <label class="checkbox-line">
+            <input type="checkbox" id="set-minimize-to-tray">
+            <span><strong>关闭主窗口时最小化到系统托盘</strong>（后台继续运行定时刷额与批量任务，托盘右键可彻底退出）</span>
+          </label>
+        </section>
+
+        <section class="rt-section">
+          <h3>4. OAuth 客户端凭据（环境变量 / 本地加密配置）</h3>
+          <p id="set-oauth-status" class="cell-secondary">正在读取 OAuth 客户端配置状态…</p>
+          <p class="cell-secondary">开源版不内置硬编码密钥：可在此填入你自己的 Google OAuth Desktop Client（本机 Windows DPAPI 加密保存），或通过环境变量 <code>CAW_OAUTH_CLIENT_ID</code> / <code>CAW_OAUTH_CLIENT_SECRET</code> 注入。</p>
+          <div class="rt-manual-grid">
+            <label>默认 OAuth Client ID
+              <input id="set-oauth-client-id" type="text" autocomplete="off" spellcheck="false" placeholder="例如：xxxx.apps.googleusercontent.com">
+            </label>
+            <label>默认 OAuth Client Secret
+              <div class="input-with-actions">
+                <input id="set-oauth-client-secret" type="password" autocomplete="off" spellcheck="false" placeholder="留空则保持已保存密钥或使用环境变量">
+                <button type="button" class="mini-btn" id="toggle-oauth-secret-vis">显示</button>
+              </div>
+            </label>
+          </div>
+          <div class="rt-row rt-row-start">
+            <button type="button" class="mini-btn" id="clear-oauth-client-btn">清除本地保存的 OAuth 凭据（回退环境变量）</button>
+          </div>
+        </section>
+      </div>
+      <footer class="dialog-actions">
+        <p id="settings-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button" id="settings-cancel">关闭</button>
+        <button type="submit" class="button primary" id="settings-save-btn">保存全局设置</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 代理池管理与分配弹窗 -->
+  <dialog id="proxy-pool-dialog" class="rt-dialog proxy-pool-dialog" aria-labelledby="pool-title">
+    <form id="proxy-pool-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="pool-title">代理池管理与分配</h2>
+          <p class="view-count">所有代理账密经 Windows DPAPI 加密保管；支持批量导入、一键测速与均衡分配给多账号（导出 CPA 时自动带上各自代理）。</p>
+        </div>
+        <button type="button" id="pool-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <div class="pool-toolbar">
+          <button type="button" class="button primary" id="pool-test-all">全量测速</button>
+          <button type="button" class="button" id="pool-import-local">导入本机/Clash 节点</button>
+          <button type="button" class="button" id="pool-assign-rr">均衡分配给勾选/未配代理账号</button>
+          <button type="button" class="button" id="pool-assign-random-unauth">随机分配给未授权账号</button>
+          <button type="button" class="text-button" id="pool-clear-selected">把勾选账号改为跟随系统</button>
+        </div>
+
+        <div id="pool-list" class="pool-list"></div>
+
+        <section class="rt-section">
+          <h3>批量导入代理到池中</h3>
+          <p class="cell-secondary">每行一条，支持 <code>名称|http://用户:密码@IP:端口</code>、<code>socks5://用户:密码@IP:端口 #备注</code> 或 <code>IP:端口:用户:密码</code>。</p>
+          <textarea id="pool-paste" rows="4" spellcheck="false"
+            placeholder="美西住宅1|http://user:pass@198.51.100.10:50100&#10;日本住宅2|socks5://user:pass@203.0.113.20:1080"></textarea>
+          <div class="rt-row">
+            <button type="button" class="button primary" id="pool-import-run">批量添加到代理池</button>
+          </div>
+        </section>
+      </div>
+      <footer class="dialog-actions">
+        <p id="pool-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button primary" id="pool-done">完成</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 批量导出账号信息弹窗 -->
+  <dialog id="export-dialog" class="rt-dialog" aria-labelledby="export-title">
+    <form id="export-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="export-title">批量导出账号信息</h2>
+          <p class="view-count">支持导出卡密文本（---- 分隔，可直接再导入）或 Excel CSV 表格，按需勾选密码、2FA、辅助邮箱与 RT。</p>
+        </div>
+        <button type="button" id="export-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <div class="rt-manual-grid">
+          <label>导出范围
+            <select id="export-scope">
+              <option value="selected">仅已勾选的账号</option>
+              <option value="filtered" selected>当前筛选列表（按当前排序）</option>
+              <option value="all">全部账号</option>
+            </select>
+          </label>
+          <label>导出格式
+            <select id="export-format">
+              <option value="agy_json">AGY 批量上号 JSON（.json · email + refresh_token + proxy_url）</option>
+              <option value="proxy_lines">纯代理连接串列表（.txt · 每行一条 socks5 / http）</option>
+              <option value="txt" selected>卡密文本（.txt · 邮箱----密码----2FA----辅邮）</option>
+              <option value="csv">完整表格（.csv · Excel 打开，含家庭组等全部元数据）</option>
+            </select>
+          </label>
+        </div>
+
+        <section id="exp-agy-section" class="rt-section" hidden>
+          <h3>AGY 批量上号 / 代理格式选项</h3>
+          <div class="export-checks-grid">
+            <label class="checkbox-line">
+              <input type="checkbox" id="exp-convert-socks5" checked>
+              <span>Proxy-Seller HTTP (:50100) 自动转为 <code>socks5://...:50101</code></span>
+            </label>
+            <label class="checkbox-line" id="exp-agy-only-ok-wrap">
+              <input type="checkbox" id="exp-agy-only-ok" checked>
+              <span><strong>仅导出未封号且非地区受限的账号</strong>（推荐）</span>
+            </label>
+            <label class="checkbox-line" id="exp-agy-require-proxy-wrap">
+              <input type="checkbox" id="exp-agy-require-proxy" checked>
+              <span>跳过未绑定独立代理的账号（AGY 必填 <code>proxy_url</code>）</span>
+            </label>
+          </div>
+          <p class="cell-secondary" id="exp-agy-hint">AGY 批量上号格式：<code>[{"email":"...","refresh_token":"...","proxy_url":"socks5://..."}]</code>（单次上限 500 条 / 2 MiB）。</p>
+        </section>
+
+        <section id="exp-fields-section" class="rt-section">
+          <h3>包含字段（导出文件为明文，请妥善保管）</h3>
+          <div class="export-checks-grid">
+            <label class="checkbox-line">
+              <input type="checkbox" id="exp-include-pwd" checked>
+              <span>包含登录密码</span>
+            </label>
+            <label class="checkbox-line">
+              <input type="checkbox" id="exp-include-totp" checked>
+              <span>包含 2FA 原密钥</span>
+            </label>
+            <label class="checkbox-line">
+              <input type="checkbox" id="exp-include-rec" checked>
+              <span>包含辅助邮箱</span>
+            </label>
+            <label class="checkbox-line">
+              <input type="checkbox" id="exp-include-rt">
+              <span><strong>附带刷新令牌（RT）</strong></span>
+            </label>
+          </div>
+          <p id="export-summary-text" class="cell-secondary"></p>
+        </section>
+      </div>
+      <footer class="dialog-actions">
+        <p id="export-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button" id="export-cancel">关闭</button>
+        <button type="button" class="button" id="export-copy-btn">一键复制文本</button>
+        <button type="button" class="button primary" id="export-download-btn">下载导出文件</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 5sim 接码助手与配置弹窗 -->
+  <dialog id="fivesim-dialog" class="rt-dialog proxy-pool-dialog" aria-labelledby="fivesim-title">
+    <form id="fivesim-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="fivesim-title">5sim 接码助手（Google / YouTube / Gmail）</h2>
+          <p class="view-count">默认预设：印度尼西亚 (indonesia) · Virtual66 · Google；API Key 经 Windows DPAPI 加密保存，支持实时查库存/取号/轮询收码与一键退号换号。</p>
+        </div>
+        <button type="button" id="fivesim-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <section class="rt-section fivesim-workspace">
+          <div class="fs-top-bar">
+            <div class="fs-preset-info">
+              <strong id="fs-current-combo">indonesia · virtual66 · google</strong>
+              <span id="fs-balance-pill" class="pill neutral">余额未查询</span>
+            </div>
+            <div class="fs-top-actions">
+              <button type="button" class="button" id="fs-check-prices">查当前库存/价格</button>
+              <button type="button" class="button primary" id="fs-buy-btn">申请新号码（自动复制）</button>
+            </div>
+          </div>
+
+          <div id="fs-order-card" class="fs-order-card" hidden>
+            <div class="fs-order-head">
+              <span id="fs-order-meta" class="mono-small">订单 #—</span>
+              <span id="fs-order-status" class="pill neutral">等待短信…</span>
+            </div>
+            <div class="fs-order-grid">
+              <div class="fs-field-box">
+                <span class="rt-key">当前手机号</span>
+                <div class="fs-val-row">
+                  <span id="fs-order-phone" class="fs-big-val mono-small">+62 —</span>
+                  <button type="button" class="mini-btn" id="fs-copy-phone">复制号码</button>
+                </div>
+              </div>
+              <div class="fs-field-box">
+                <span class="rt-key">6 位短信验证码</span>
+                <div class="fs-val-row">
+                  <span id="fs-order-code" class="fs-big-code">--- ---</span>
+                  <button type="button" class="button primary" id="fs-copy-code" disabled>复制 6 位码</button>
+                </div>
+              </div>
+            </div>
+            <p id="fs-sms-text" class="cell-secondary fs-sms-text" hidden></p>
+            <div class="fs-order-actions">
+              <button type="button" class="mini-btn" id="fs-check-btn">立即查码</button>
+              <button type="button" class="mini-btn" id="fs-ban-rebuy-btn" title="默认调用 cancel 退费重买（保护 5sim 账号信誉分），仅同运营商连续失败 3 次时上报一次 ban">换号（取消退费重买）</button>
+              <button type="button" class="mini-btn danger-outline" id="fs-cancel-btn">取消退费</button>
+              <button type="button" class="mini-btn" id="fs-finish-btn">标记完成</button>
+            </div>
+          </div>
+
+          <div id="fs-prices-box" class="fs-prices-box" hidden>
+            <div class="fs-prices-head">
+              <span id="fs-prices-title" class="rt-key">实时运营商库存（点击即可切换运营商）</span>
+            </div>
+            <div id="fs-prices-list" class="fs-prices-list"></div>
+          </div>
+        </section>
+
+        <section class="rt-section">
+          <h3>5sim API 与默认组合配置</h3>
+          <label class="rt-field-stack">5sim API Key（个人中心 → API 协议密钥，Windows DPAPI 加密保存）
+            <div class="input-with-actions">
+              <input id="fs-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 5sim API Key（已保存时留空即可保持不变）">
+              <button type="button" class="mini-btn" id="fs-toggle-key">显示</button>
+              <button type="button" class="mini-btn" id="fs-test-profile">测连接 / 查余额</button>
+            </div>
+          </label>
+          <div class="fs-config-grid">
+            <label>国家代号 (country)
+              <input id="fs-country" type="text" list="fs-country-list" autocomplete="off" placeholder="indonesia">
+              <datalist id="fs-country-list">
+                <option value="indonesia">印度尼西亚</option>
+                <option value="philippines">菲律宾</option>
+                <option value="vietnam">越南</option>
+                <option value="usa">美国</option>
+                <option value="england">英国</option>
+                <option value="netherlands">荷兰</option>
+                <option value="brazil">巴西</option>
+                <option value="colombia">哥伦比亚</option>
+                <option value="malaysia">马来西亚</option>
+                <option value="thailand">泰国</option>
+                <option value="any">任意国家</option>
+              </datalist>
+            </label>
+            <label>运营商 (operator)
+              <input id="fs-operator" type="text" autocomplete="off" placeholder="virtual66">
+            </label>
+            <label>服务代号 (product)
+              <input id="fs-product" type="text" autocomplete="off" placeholder="google">
+            </label>
+            <label>价格上限 USD（0 = 不限）
+              <input id="fs-max-price" type="number" min="0" max="50" step="0.001" placeholder="0">
+            </label>
+            <label>轮询等码超时（秒）
+              <input id="fs-timeout" type="number" min="20" max="300" step="5" placeholder="90">
+            </label>
+          </div>
+          <div class="rt-row rt-row-start">
+            <button type="button" class="button primary" id="fs-save-btn">保存 5sim 配置</button>
+            <button type="button" class="mini-btn" id="fs-reset-preset">恢复推荐预设（印尼 · Virtual66）</button>
+          </div>
+        </section>
+      </div>
+      <footer class="dialog-actions">
+        <p id="fivesim-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button" id="fivesim-done">关闭</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 后台批量自动授权队列弹窗 (v0.9.0) -->
+  <dialog id="auto-oauth-dialog" class="rt-dialog proxy-pool-dialog" aria-labelledby="ao-title">
+    <form id="auto-oauth-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="ao-title">⚡ 后台批量自动授权（自动登录 + 2FA + 点击允许）</h2>
+          <p class="view-count">使用各账号独立的 ShardX / Chrome 真指纹窗口在屏外静默运行，不抢键鼠焦点；遇到人机验证码或手机/扫码验证立即自动跳过并记入待人工处理列表。</p>
+        </div>
+        <div class="dialog-head-actions">
+          <button type="button" class="mini-btn bg-min-btn" id="ao-bg-btn" data-bg-task="auto_oauth" hidden title="收起弹窗继续在后台执行，主界面可正常操作">后台运行</button>
+          <button type="button" id="ao-close" class="icon-button" aria-label="关闭">×</button>
+        </div>
+      </header>
+      <div class="rt-body">
+        <div class="rt-manual-grid">
+          <label>授权目标范围
+            <select id="ao-scope">
+              <option value="unauth_all" selected>所有未授权且已保存密码的账号（推荐）</option>
+              <option value="unauth_filtered">当前筛选列表中未授权的账号</option>
+              <option value="selected_unauth">仅已勾选且未授权的账号</option>
+              <option value="selected_all">已勾选的全部账号（含重新授权）</option>
+            </select>
+          </label>
+          <label>同时执行并发数
+            <select id="ao-concurrency">
+              <option value="1">1 个（同 IP 最稳妥）</option>
+              <option value="2" selected>2 个（独立代理推荐）</option>
+              <option value="3">3 个（多代理快速）</option>
+            </select>
+          </label>
+          <label>账号间隔（防风控节流）
+            <select id="ao-delay">
+              <option value="2000">2–3.5 秒（较快）</option>
+              <option value="4000" selected>4–5.5 秒（推荐）</option>
+              <option value="7500">7.5–9 秒（保守）</option>
+            </select>
+          </label>
+          <label>浏览器运行方式
+            <select id="ao-window-mode">
+              <option value="background" selected>后台屏外静默（不抢焦点，推荐）</option>
+              <option value="visible">前台可见窗口（方便实时观察）</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="ao-meta-bar">
+          <span id="ao-target-count" class="rt-value">预计处理：0 个账号</span>
+          <span id="ao-proxy-hint" class="cell-secondary"></span>
+        </div>
+
+        <label class="checkbox-line">
+          <input type="checkbox" id="ao-auto-check" checked>
+          <span><strong>授权成功后自动检测反重力资格与额度</strong>（含 1-token 防暗封活检，跑完直接出可用清单）</span>
+        </label>
+
+        <div id="ao-progress-box" class="batch-progress" hidden>
+          <div class="batch-progress-head">
+            <span id="ao-progress-label">准备开始…</span>
+            <span id="ao-progress-num">0 / 0</span>
+          </div>
+          <div class="totp-bar-track"><div id="ao-progress-fill" class="totp-bar-fill"></div></div>
+          <div class="ao-stats-grid">
+            <div class="ao-stat ao-stat-ok"><span>授权成功</span><strong id="ao-stat-ok">0</strong></div>
+            <div class="ao-stat ao-stat-manual"><span>需人工接管（已跳过）</span><strong id="ao-stat-manual">0</strong></div>
+            <div class="ao-stat ao-stat-fail"><span>失败</span><strong id="ao-stat-fail">0</strong></div>
+            <div class="ao-stat ao-stat-left"><span>进行中 / 剩余</span><strong id="ao-stat-left">0</strong></div>
+          </div>
+        </div>
+
+        <section id="ao-manual-section" class="rt-section ao-manual-section" hidden>
+          <div class="ao-manual-head">
+            <h3>⚠ 待人工处理列表（遇人机/手机验证已自动跳过）</h3>
+            <span id="ao-manual-count-pill" class="pill warning">0 个待处理</span>
+          </div>
+          <div id="ao-manual-list" class="ao-manual-list"></div>
+        </section>
+
+        <div id="ao-log" class="batch-log" hidden></div>
+      </div>
+      <footer class="dialog-actions">
+        <p id="ao-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button danger-outline" id="ao-cancel-run" hidden>停止队列</button>
+        <button type="button" class="button" id="ao-done">关闭</button>
+        <button type="button" class="button primary" id="ao-start">开始后台授权</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 探测家庭组结果确认弹窗（可选全拉 / 部分勾选拉入 / 不拉入） -->
+  <dialog id="family-probe-dialog" class="rt-dialog proxy-pool-dialog" aria-labelledby="fp-probe-title">
+    <form id="family-probe-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="fp-probe-title">👨‍👩‍👧 家庭组成员探测结果</h2>
+          <p id="fp-probe-subtitle" class="view-count">请确认是否将检测到的工作台账号拉入该家庭组（默认全选，也可取消部分勾选或选择不拉入）。</p>
+        </div>
+        <button type="button" id="fp-probe-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <div id="fp-probe-meta" class="ao-meta-bar"></div>
+        <div class="rt-manual-grid">
+          <label class="full">家庭组显示名称（可自由修改）
+            <input id="fp-probe-group-name" type="text" autocomplete="off" placeholder="例如：美区 Ultra 1 组">
+          </label>
+        </div>
+        <div class="fp-probe-toolbar">
+          <span class="rt-key">检测到的家庭成员（最多 6 席，可在右侧直接调组位 1–6）</span>
+          <div class="fp-probe-select-btns">
+            <button type="button" class="mini-btn" id="fp-probe-check-all">全选</button>
+            <button type="button" class="mini-btn" id="fp-probe-uncheck-all">取消全选</button>
+          </div>
+        </div>
+        <div id="fp-probe-list" class="fp-probe-list"></div>
+      </div>
+      <footer class="dialog-actions">
+        <p id="fp-probe-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button" id="fp-probe-skip">不拉入分组</button>
+        <button type="button" class="button primary" id="fp-probe-apply">拉入选中账号到家庭组</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 手动分配家庭组 / 调组位弹窗 -->
+  <dialog id="family-assign-dialog" class="rt-dialog" aria-labelledby="fa-title">
+    <form id="family-assign-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="fa-title">手动分配家庭组与组位</h2>
+          <p id="fa-subtitle" class="view-count">将所选账号加入已有家庭组、新建家庭组，或移出当前分组。</p>
+        </div>
+        <button type="button" id="fa-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <div class="rt-manual-grid">
+          <label class="full">目标家庭组
+            <select id="fa-group-select">
+              <option value="__new__">＋ 新建家庭组…</option>
+              <option value="__remove__">移出家庭组（设为未分组）</option>
+            </select>
+          </label>
+          <label class="full" id="fa-new-name-wrap">新家庭组名称
+            <input id="fa-new-name" type="text" autocomplete="off" placeholder="例如：美区 Ultra 1 组">
+          </label>
+          <label id="fa-role-wrap">默认组内角色
+            <select id="fa-role">
+              <option value="member">成员（子号）</option>
+              <option value="manager">👑 管理员（母号）</option>
+            </select>
+          </label>
+          <label id="fa-slot-wrap">起始组位（自动顺延 1–6）
+            <select id="fa-start-slot">
+              <option value="0">自动分配空位</option>
+              <option value="1">从 1 号位起</option>
+              <option value="2">从 2 号位起</option>
+              <option value="3">从 3 号位起</option>
+              <option value="4">从 4 号位起</option>
+              <option value="5">从 5 号位起</option>
+              <option value="6">从 6 号位起</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <footer class="dialog-actions">
+        <p id="fa-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button" id="fa-cancel">取消</button>
+        <button type="button" class="button primary" id="fa-apply">确认保存</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 一键清理已封号账号二次确认弹窗 -->
+  <dialog id="clean-banned-dialog" class="rt-dialog" aria-labelledby="cb-title">
+    <form id="clean-banned-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="cb-title">🧹 一键清理已封号账号</h2>
+          <p class="view-count">仅清理明确检测为「🚫 已封号/停用」的账号，绝不误删可用号、待验证号或 429 限流号。</p>
+        </div>
+        <button type="button" id="cb-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <div id="cb-list" class="cb-list"></div>
+        <label class="checkbox-line">
+          <input type="checkbox" id="cb-export-backup" checked>
+          <span><strong>清理前先自动导出 CSV 备份文件</strong>（推荐，防止误删）</span>
+        </label>
+        <label class="checkbox-line">
+          <input type="checkbox" id="cb-remove-profile" checked>
+          <span>同步删除这些封号对应的本地 Chrome / ShardX Profile 文件夹（释放磁盘空间）</span>
+        </label>
+      </div>
+      <footer class="dialog-actions">
+        <p id="cb-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button" id="cb-cancel">取消</button>
+        <button type="button" class="button danger" id="cb-confirm">确认清理</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 勾选批量删除确认弹窗 -->
+  <dialog id="batch-delete-dialog" class="rt-dialog" aria-labelledby="bd-title">
+    <form id="batch-delete-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="bd-title">🗑 批量删除选中账号</h2>
+          <p id="bd-subtitle" class="view-count">请确认删除范围与浏览器 Profile 处理方式。</p>
+        </div>
+        <button type="button" id="bd-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <div id="bd-list" class="cb-list"></div>
+        <div class="bd-radio-group" role="radiogroup" aria-label="浏览器 Profile 目录处理方式">
+          <label class="bd-radio-option">
+            <input type="radio" name="bd-profile-action" value="keep" checked>
+            <span><strong>仅删除工作台记录，保留浏览器 Profile 目录</strong>（默认安全项，登录态文件留在本地不丢失）</span>
+          </label>
+          <label class="bd-radio-option">
+            <input type="radio" name="bd-profile-action" value="move_backup">
+            <span><strong>删除记录，并将 Profile 目录移至备份文件夹</strong>（移入 <code>data/removed-batch-*/profiles/</code>，可随时移回恢复）</span>
+          </label>
+          <label class="bd-radio-option bd-radio-danger">
+            <input type="radio" name="bd-profile-action" value="delete">
+            <span><strong>删除记录并彻底删除本地 Profile 目录</strong>（释放磁盘空间，不可恢复）</span>
+          </label>
+        </div>
+      </div>
+      <footer class="dialog-actions">
+        <p id="bd-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button" id="bd-cancel">取消</button>
+        <button type="button" class="button danger" id="bd-confirm">确认删除</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 自定义账号分组弹窗（新建 / 重命名 / 批量移入分组） -->
+  <dialog id="custom-group-dialog" class="rt-dialog" aria-labelledby="cg-title">
+    <form id="custom-group-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="cg-title">账号分组</h2>
+          <p id="cg-subtitle" class="view-count">创建自己的账号分组，把自己的号和导入别人的号清晰分开。</p>
+        </div>
+        <button type="button" id="cg-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <div id="cg-assign-presets" class="cg-preset-wrap" hidden>
+          <label>选择已有分组
+            <select id="cg-select-existing"></select>
+          </label>
+        </div>
+        <label id="cg-name-label">分组名称
+          <input id="cg-name-input" type="text" maxlength="32" autocomplete="off" placeholder="如：我的主力号、朋友老王的号、待测试批次">
+        </label>
+      </div>
+      <footer class="dialog-actions">
+        <p id="cg-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button" id="cg-remove-from-group" hidden>移出分组（设为未分组）</button>
+        <button type="button" class="button" id="cg-cancel">取消</button>
+        <button type="submit" class="button primary" id="cg-confirm">保存</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 批量测地区 / 付款资料 / 家庭组弹窗 -->
+  <dialog id="batch-probe-dialog" class="rt-dialog" aria-labelledby="bp-title">
+    <form id="batch-probe-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="bp-title">批量探测地区 / 付款资料 / 家庭组</h2>
+          <p class="view-count">在后台屏外启动各账号独立 Profile 只读读取，不影响正常操作，已打开的浏览器窗口会自动跳过。</p>
+        </div>
+        <div class="dialog-head-actions">
+          <button type="button" class="mini-btn bg-min-btn" id="bp-bg-btn" data-bg-task="batch_probe" hidden title="收起弹窗继续在后台执行，主界面可正常操作">后台运行</button>
+          <button type="button" id="bp-close" class="icon-button" aria-label="关闭">×</button>
+        </div>
+      </header>
+      <div class="rt-body">
+        <div class="rt-manual-grid">
+          <label>目标账号范围
+            <select id="bp-scope">
+              <option value="unprobed" selected>仅未测过地区或付款资料的账号（推荐）</option>
+              <option value="filtered">当前列表可见账号</option>
+              <option value="all">全部账号</option>
+              <option value="selected">仅已勾选账号</option>
+            </select>
+          </label>
+          <div class="batch-stat-box">
+            <span class="rt-key">预计探测</span>
+            <span id="bp-target-count" class="rt-value">0 个账号</span>
+          </div>
+        </div>
+
+        <section class="rt-section">
+          <h3>探测项目开关</h3>
+          <label class="checkbox-line">
+            <input type="checkbox" id="bp-include-profile" checked>
+            <span><strong>地区、条款生效日、年龄状态与 Google 付款资料</strong>（自动标记「已有付款资料 / 无付款资料」与地区黑标）</span>
+          </label>
+          <label class="checkbox-line">
+            <input type="checkbox" id="bp-include-family">
+            <span><strong>同步批量查家庭组</strong>（只读探测母号/子号与全部家庭成员并自动合并入组；同组已命中的账号自动跳过不重复探测）</span>
+          </label>
+        </section>
+
+        <div id="bp-progress-box" class="batch-progress" hidden>
+          <div class="batch-progress-head">
+            <span id="bp-progress-label">准备开始…</span>
+            <span id="bp-progress-num">0 / 0</span>
+          </div>
+          <div class="totp-bar-track"><div id="bp-progress-fill" class="totp-bar-fill"></div></div>
+        </div>
+        <div id="bp-log" class="batch-log" hidden></div>
+      </div>
+      <footer class="dialog-actions">
+        <p id="bp-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button danger-outline" id="bp-stop" hidden>停止探测</button>
+        <button type="button" class="button" id="bp-done">关闭</button>
+        <button type="button" class="button primary" id="bp-start">开始批量探测</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 批量探测未验证账号验证方式并自动分类弹窗 -->
+  <dialog id="probe-verify-dialog" class="rt-dialog" aria-labelledby="pv-title">
+    <form id="probe-verify-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="pv-title">批量探测验证方式并自动分类</h2>
+          <p class="view-count">默认屏外直连 rt_check 的 validationUrl 极速探测（约 6–9 秒/号，不弹窗不抢焦点），确认验证落点后立刻提前结束并自动更新左侧分类。</p>
+        </div>
+        <div class="dialog-head-actions">
+          <button type="button" class="mini-btn bg-min-btn" id="pv-bg-btn" data-bg-task="probe_verify" hidden title="收起弹窗继续在后台执行，主界面可正常操作">后台运行</button>
+          <button type="button" id="pv-close" class="icon-button" aria-label="关闭">×</button>
+        </div>
+      </header>
+      <div class="rt-body">
+        <div class="pv-grid-4">
+          <label>探测账号范围
+            <select id="pv-scope">
+              <option value="unclassified_unverified" selected>仅未分类的待验证账号（排除已标无法降级/人脸）</option>
+              <option value="all_unverified">全部待验证账号（重新核验分类）</option>
+              <option value="filtered_unverified">当前筛选列表中的待验证账号</option>
+              <option value="selected">仅已勾选账号</option>
+            </select>
+          </label>
+          <label>探测通道
+            <select id="pv-mode">
+              <option value="fast" selected>直连 validationUrl（极速 6–9s · 推荐）</option>
+              <option value="console">经 Cloud Console 探测（慢）</option>
+            </select>
+          </label>
+          <label>并发度
+            <select id="pv-concurrency">
+              <option value="1">并发 1</option>
+              <option value="2" selected>并发 2（推荐）</option>
+              <option value="3">并发 3</option>
+            </select>
+          </label>
+          <div class="batch-stat-box">
+            <span class="rt-key">预计探测</span>
+            <span id="pv-target-count" class="rt-value">0 个账号</span>
+          </div>
+        </div>
+
+        <div class="pv-summary-row" aria-label="验证方式分类统计">
+          <span class="vq-stat-pill is-done">可接码 (SMS) <strong id="pv-cnt-sms">0</strong></span>
+          <span class="vq-stat-pill is-skipped">仅扫码 (无法降级) <strong id="pv-cnt-qr">0</strong></span>
+          <span class="vq-stat-pill is-failed">需人脸 <strong id="pv-cnt-face">0</strong></span>
+          <span class="vq-stat-pill is-pending">超时 / 其它 <strong id="pv-cnt-other">0</strong></span>
+        </div>
+
+        <div id="pv-progress-box" class="batch-progress" hidden>
+          <div class="batch-progress-head">
+            <span id="pv-progress-label">准备开始…</span>
+            <span id="pv-progress-num">0 / 0</span>
+          </div>
+          <div class="totp-bar-track"><div id="pv-progress-fill" class="totp-bar-fill"></div></div>
+        </div>
+        <div id="pv-log" class="batch-log" hidden></div>
+      </div>
+      <footer class="dialog-actions">
+        <p id="pv-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button" id="pv-send-to-queue" hidden>将可接码账号选入队列</button>
+        <button type="button" class="button danger-outline" id="pv-stop" hidden>停止探测</button>
+        <button type="button" class="button" id="pv-done">关闭</button>
+        <button type="button" class="button primary" id="pv-start">开始探测并自动分类</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 批量自动补填生日弹窗 -->
+  <dialog id="batch-birthday-dialog" class="rt-dialog" aria-labelledby="bb-title">
+    <form id="batch-birthday-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="bb-title">批量自动补填生日</h2>
+          <p class="view-count">在后台屏外直达 Google 出生日期补填页（无需重输密码与 2FA），按成年年份区间随机生成合法生日并自动保存，完成后自动清除「缺生日」标签。</p>
+        </div>
+        <div class="dialog-head-actions">
+          <button type="button" class="mini-btn bg-min-btn" id="bb-bg-btn" data-bg-task="batch_birthday" hidden title="收起弹窗继续在后台执行，主界面可正常操作">后台运行</button>
+          <button type="button" id="bb-close" class="icon-button" aria-label="关闭">×</button>
+        </div>
+      </header>
+      <div class="rt-body">
+        <div class="pv-grid-4">
+          <label>目标账号范围
+            <select id="bb-scope">
+              <option value="needs_birthday" selected>全部标记「缺生日」的账号（推荐）</option>
+              <option value="filtered_needs_birthday">当前筛选列表中「缺生日」的账号</option>
+              <option value="selected">仅已勾选账号</option>
+            </select>
+          </label>
+          <label>出生年份区间
+            <div class="bb-year-range">
+              <input id="bb-min-year" type="number" min="1970" max="2003" value="1990" aria-label="最小出生年份">
+              <span>~</span>
+              <input id="bb-max-year" type="number" min="1970" max="2004" value="2000" aria-label="最大出生年份">
+            </div>
+          </label>
+          <label>并发度
+            <select id="bb-concurrency">
+              <option value="1">并发 1</option>
+              <option value="2" selected>并发 2（推荐）</option>
+              <option value="3">并发 3</option>
+            </select>
+          </label>
+          <div class="batch-stat-box">
+            <span class="rt-key">预计补填</span>
+            <span id="bb-target-count" class="rt-value">0 个账号</span>
+          </div>
+        </div>
+
+        <div class="pv-summary-row" aria-label="补填生日统计">
+          <span class="vq-stat-pill is-done">成功保存 <strong id="bb-cnt-saved">0</strong></span>
+          <span class="vq-stat-pill is-pending">已有生日 <strong id="bb-cnt-already">0</strong></span>
+          <span class="vq-stat-pill is-failed">跳过 / 失败 <strong id="bb-cnt-fail">0</strong></span>
+        </div>
+
+        <div id="bb-progress-box" class="batch-progress" hidden>
+          <div class="batch-progress-head">
+            <span id="bb-progress-label">准备开始…</span>
+            <span id="bb-progress-num">0 / 0</span>
+          </div>
+          <div class="totp-bar-track"><div id="bb-progress-fill" class="totp-bar-fill"></div></div>
+        </div>
+        <div id="bb-log" class="batch-log" hidden></div>
+      </div>
+      <footer class="dialog-actions">
+        <p id="bb-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button danger-outline" id="bb-stop" hidden>停止补填</button>
+        <button type="button" class="button" id="bb-done">关闭</button>
+        <button type="button" class="button primary" id="bb-start">开始批量补填生日</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 验证队列面板弹窗 -->
+  <dialog id="verify-queue-dialog" class="rt-dialog vq-dialog" aria-labelledby="vq-title">
+    <form id="verify-queue-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="vq-title">验证队列</h2>
+          <p class="view-count">支持 1–3 路并发（单 worker 间隔 15 秒，5sim 买号自动串行防限流）。入队经 Cloud Console 路径最长轮询 40 秒，区分未等到与确认扫码类；不会自动启动，需手动点「开始」。</p>
+        </div>
+        <button type="button" id="vq-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <div class="vq-summary-bar" aria-label="队列计数概览">
+          <div class="vq-stats-pills">
+            <span class="vq-stat-pill is-pending">pending <strong id="vq-cnt-pending">0</strong></span>
+            <span class="vq-stat-pill is-done">done <strong id="vq-cnt-done">0</strong></span>
+            <span class="vq-stat-pill is-failed">failed <strong id="vq-cnt-failed">0</strong></span>
+            <span class="vq-stat-pill is-skipped">skipped <strong id="vq-cnt-skipped">0</strong></span>
+          </div>
+          <span id="vq-state-pill" class="vq-state-pill">空闲</span>
+        </div>
+
+        <div class="vq-toolbar-bar">
+          <div class="vq-enqueue-group">
+            <select id="vq-enqueue-scope" aria-label="选择入队筛选范围">
+              <option value="selected">已勾选账号</option>
+              <option value="needs_verification_filtered" selected>当前列表待验证账号</option>
+              <option value="needs_verification_all">全部待验证账号</option>
+            </select>
+            <button type="button" class="button" id="vq-enqueue-btn">筛选并入队</button>
+          </div>
+          <div class="vq-control-group">
+            <select id="vq-concurrency" class="vq-concurrency-select" aria-label="选择并发度" title="并发度（1–3）：每个 worker 独立浏览器与 CDP，5sim 买号自动串行排队">
+              <option value="1" selected>并发 1</option>
+              <option value="2">并发 2</option>
+              <option value="3">并发 3</option>
+            </select>
+            <button type="button" class="button primary" id="vq-start-btn">开始</button>
+            <button type="button" class="button" id="vq-pause-btn">暂停</button>
+            <button type="button" class="button" id="vq-clear-btn">清空已完成</button>
+          </div>
+        </div>
+
+        <div class="vq-table-wrap">
+          <table class="vq-table" aria-label="验证队列条目列表">
+            <thead>
+              <tr>
+                <th class="vq-col-account">账号</th>
+                <th class="vq-col-status">状态</th>
+                <th class="vq-col-duration">耗时</th>
+                <th class="vq-col-error">错误原因</th>
+              </tr>
+            </thead>
+            <tbody id="vq-list">
+              <tr><td colspan="4" class="vq-empty">队列暂无记录，请先选择范围点击「筛选并入队」，再点击「开始」执行。</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <footer class="dialog-actions">
+        <p id="vq-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button" id="vq-done">关闭</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 本地数据位置弹窗 -->
+  <dialog id="storage-dialog" class="storage-dialog" aria-labelledby="storage-title">
+    <form method="dialog">
+      <header class="dialog-header"><h2 id="storage-title">本地数据位置</h2></header>
+      <div class="storage-body">
+        <p>账号数据库、DPAPI 加密凭据库及各账号 Chrome Profile 均保存在此目录。</p>
+        <div class="input-with-actions">
+          <input id="storage-path" aria-label="本地数据路径" readonly>
+          <button type="button" class="mini-btn" id="copy-storage-path">复制</button>
+        </div>
+      </div>
+      <footer class="dialog-actions">
+        <button type="button" class="button" id="open-data-dir-btn">打开文件夹</button>
+        <button class="button primary">完成</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 快速命令面板 (Ctrl+K) -->
+  <dialog id="command-palette-dialog" class="cmd-dialog" aria-label="快速命令与账号跳转">
+    <div class="cmd-shell">
+      <div class="cmd-input-row">
+        <svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="search" id="cmd-palette-input" autocomplete="off" spellcheck="false" placeholder="输入邮箱/分组直达账号，或输入命令（如：主题、设置、队列、生日、托盘…）">
+        <span class="cmd-kbd-hint">Esc 关闭</span>
+      </div>
+      <div id="cmd-palette-list" class="cmd-list" role="listbox"></div>
+      <div class="cmd-footer">
+        <span>↑↓ 选择</span>
+        <span>Enter 打开浏览器 / 执行</span>
+        <span>Shift+Enter 弹小浮窗</span>
+        <span>Alt+Enter 编辑详情</span>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 主题化确认 / 输入弹层（替换原生 window.confirm / prompt） -->
+  <dialog id="app-prompt-dialog" class="prompt-dialog" aria-labelledby="app-prompt-title">
+    <form id="app-prompt-form">
+      <header class="dialog-header">
+        <h2 id="app-prompt-title">确认操作</h2>
+        <button type="button" id="app-prompt-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="prompt-body">
+        <p id="app-prompt-message" class="prompt-message"></p>
+        <label id="app-prompt-input-wrap" class="rt-field-stack" hidden>
+          <span id="app-prompt-input-label">请输入内容</span>
+          <input type="text" id="app-prompt-input" autocomplete="off">
+        </label>
+      </div>
+      <footer class="dialog-actions">
+        <button type="button" class="button" id="app-prompt-cancel">取消</button>
+        <button type="submit" class="button primary" id="app-prompt-ok">确定</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 最近删除 / 回收站弹窗 -->
+  <dialog id="trash-dialog" class="rt-dialog" aria-labelledby="trash-title">
+    <form method="dialog">
+      <header class="dialog-header">
+        <div>
+          <h2 id="trash-title">最近删除 / 撤销恢复</h2>
+          <p class="view-count">删除账号前自动保留最近 7 天快照（含 DPAPI 加密凭据与 RT，还原后自动沿用原 ID 关联未删 Profile）。</p>
+        </div>
+        <button type="button" id="trash-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <div id="trash-list" class="trash-list"></div>
+      </div>
+      <footer class="dialog-actions">
+        <p id="trash-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button danger-outline" id="trash-clear-btn">清空回收站</button>
+        <button type="button" class="button primary" id="trash-done">完成</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 列显示悬浮菜单（挂于 body 防止被 .sheet 裁切） -->
+  <div class="dropdown-menu col-toggle-menu is-fixed-menu" id="column-toggle-menu" role="menu" hidden>
+    <label class="col-toggle-item"><input type="checkbox" data-col-key="proxy" checked><span>代理出口</span></label>
+    <label class="col-toggle-item"><input type="checkbox" data-col-key="browser" checked><span>浏览器</span></label>
+    <label class="col-toggle-item"><input type="checkbox" data-col-key="quota" checked><span>反重力额度 / 订阅</span></label>
+  </div>
+
+  <!-- 右键快捷菜单 -->
+  <div id="row-context-menu" class="context-menu" role="menu" hidden></div>
+
+  <!-- 非阻塞后台批量任务进度胶囊 -->
+  <div id="bg-task-capsule" class="bg-task-capsule" hidden role="status" aria-live="polite">
+    <span class="bg-capsule-dot" aria-hidden="true"></span>
+    <div class="bg-capsule-info">
+      <strong id="bg-capsule-title">后台任务进行中</strong>
+      <span id="bg-capsule-sub">准备中…</span>
+    </div>
+    <div class="bg-capsule-bar-wrap" aria-hidden="true"><i id="bg-capsule-bar"></i></div>
+    <button type="button" class="mini-btn" id="bg-capsule-expand">展开</button>
+    <button type="button" class="mini-btn danger-mini" id="bg-capsule-stop">停止</button>
+  </div>
+
+  <!-- 悬浮 Toast 通知栈 -->
+  <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
+</body>
+</html>

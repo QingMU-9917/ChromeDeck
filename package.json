@@ -1,0 +1,39 @@
+{
+  "name": "chromedeck",
+  "version": "0.10.0",
+  "description": "ChromeDeck — Windows 本地多 Chrome Profile 账号隔离工作台（DPAPI 加密凭据与代理池、置顶浮窗自动填表、OAuth/RT 巡检与归属核验）",
+  "license": "MIT",
+  "author": "QingMU-9917",
+  "homepage": "https://github.com/QingMU-9917/ChromeDeck#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/QingMU-9917/ChromeDeck.git"
+  },
+  "bugs": {
+    "url": "https://github.com/QingMU-9917/ChromeDeck/issues"
+  },
+  "main": "desktop/main.cjs",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [
+    "chromedeck",
+    "electron",
+    "chrome",
+    "profile-manager",
+    "multi-account",
+    "windows",
+    "dpapi",
+    "oauth",
+    "totp"
+  ],
+  "scripts": {
+    "ensure-electron": "node -e \"const fs=require('fs'),cp=require('child_process');if(!fs.existsSync('node_modules/electron/dist/electron.exe')&&fs.existsSync('node_modules/electron/install.js'))cp.execFileSync(process.execPath,['node_modules/electron/install.js'],{stdio:'inherit'})\"",
+    "start": "npm run ensure-electron && electron .",
+    "test": "node --test desktop/rt.test.cjs desktop/v04.test.cjs lib/verify-flow.test.js desktop/queue.test.cjs",
+    "package:win": "node scripts/package-win.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.6.1"
+  }
+}
