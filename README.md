@@ -1,109 +1,206 @@
 <div align="center">
-  <img src="assets/logo-256.png" width="84" height="84" alt="ChromeDeck Logo" />
+  <img src="assets/logo-256.png" width="88" height="88" alt="ChromeDeck Logo" />
   <h1>ChromeDeck</h1>
-  <p><b>Windows 本地多 Chrome Profile 账号隔离与加密凭据工作台</b></p>
+  <p><b>Open-Source Multi-Chrome Profile &amp; Encrypted Vault Workspace for Windows</b></p>
   <p>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10b981?style=flat-square" alt="MIT License" /></a>
+    <b>English</b> · <a href="README_zh.md">简体中文</a>
+  </p>
+  <p>
+    <a href="https://github.com/QingMU-9917/ChromeDeck/releases/latest"><img src="https://img.shields.io/github/v/release/QingMU-9917/ChromeDeck?style=flat-square&color=10b981" alt="Latest Release" /></a>
+    <a href="https://github.com/QingMU-9917/ChromeDeck/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/QingMU-9917/ChromeDeck/ci.yml?style=flat-square&label=CI" alt="CI Status" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/QingMU-9917/ChromeDeck?style=flat-square&color=3b82f6" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078d4?style=flat-square" alt="Windows x64" />
-    <img src="https://img.shields.io/badge/Electron-45-47848f?style=flat-square" alt="Electron 45" />
-    <img src="https://img.shields.io/badge/Storage-SQLite%20%2B%20Windows%20DPAPI-334155?style=flat-square" alt="SQLite + DPAPI" />
+    <img src="https://img.shields.io/badge/Electron-45%20%2B%20Node%20SQLite-334155?style=flat-square" alt="Electron 45" />
+  </p>
+  <p>
+    <a href="#-quick-start">Quick Start</a> ·
+    <a href="#-why-chromedeck">Why ChromeDeck</a> ·
+    <a href="#-screenshots">Screenshots</a> ·
+    <a href="#-architecture--security">Security &amp; Architecture</a> ·
+    <a href="#-roadmap">Roadmap</a>
   </p>
 </div>
 
-面向 Windows 的本地多 Chrome Profile 账号管理桌面应用（Electron 45 + 原生 `node:sqlite` + Windows DPAPI）。每个账号拥有完全独立的浏览器 Profile 目录、区分色、独立代理出口与加密凭证库，所有数据仅保存在本机，无云端上传或遥测。
+<p align="center">
+  <img src="docs/screenshots/hero-workspace.png" alt="ChromeDeck Main Workspace" width="960" />
+</p>
 
-## 核心特性
-
-### 1. 多账号隔离与本地安全存储
-- **独立 Profile 目录**：按账号 UUID 隔离 `data/profiles/<uuid>`，支持在标准 Google Chrome 与可选的 ShardX C++ 指纹内核之间按账号独立隔离（`profiles/<uuid>--shardx`），互不覆盖 Cookie。
-- **Windows DPAPI 加密**：账号密码、2FA TOTP 密钥、恢复码、代理账密、代理池、OAuth 客户端凭据、Google Refresh Token（RT）与 7 天删除回收站快照全部走 Electron `safeStorage`（Windows DPAPI）加密落盘。
-- **防泄露配置**：内置 WebRTC 防泄露（`disable_non_proxied_udp`）、按账号固定差异化窗口尺寸、可选按地区匹配 `--lang`。
-- **便携数据目录**：默认使用程序同目录 `data/`，亦支持通过程序同级 `data-dir.txt` 或环境变量 `CHROME_ACCOUNT_WORKSPACE_DATA_DIR` 指定独立路径（不占 C 盘）。
-
-### 2. 导入、安全改邮与 RT 归属核验
-- **全格式批量导入**：支持 `----`、`--`、Tab、`|`、`;`、`,`、英文冒号 `:`、中文全角冒号 `：` 分隔的 2–5 列文本（自动保护 `otpauth://` / 代理 URL、含冒号密码及含 `--` 的 RT），同时支持标准 CSV（含可选 `RT` / `refresh_token` 列）与 AGY JSON 粘贴，实时展示解析数量预览。
-- **导入前自动核验 RT 真实归属邮箱**：批量导入、CSV 导入、RT 弹窗与单号编辑均默认联网核验 RT 实际归属的 Google 邮箱，自动拦截串号/失效 RT，并提供一键「归位到真实邮箱」或「更正原号邮箱并绑定」纠错按钮。
-- **安全修改邮箱**：账号详情弹窗支持解锁修改输错的邮箱，保存后完整保留原 UUID 绑定的浏览器 Profile、密码、2FA、额度历史，并同步检查 RT 归属一致性。
-
-### 3. 桌面工作台交互体验
-- **现代高密度列表**：支持表头排序、紧凑/舒适行密度切换、自定义显隐列、Shift 连选、右键 16 项快捷菜单、双击备注原地快改、8 套主题配色与自定义主色调。
-- **非阻塞后台与快捷键**：`Ctrl+K` 全局命令面板、顶部浮层 Toast、批量任务可收起为非阻塞后台胶囊并发送系统桌面通知、系统托盘常驻、7 天 DPAPI 加密回收站撤销恢复。
-- **置顶小浮窗 & 原生自动填表**：置顶小浮窗支持搜索快切账号、「仅已开」筛选、一键复制密码 / 实时 2FA / RT / 全套凭证、基于 Windows UI Automation 的原生自动填表（零 `--enable-automation` 参数）。
-
-### 4. OAuth 授权、RT 巡检、代理池与可选扩展工作流
-- **DPAPI 加密代理池**：支持多格式批量导入、读取本机代理/Clash 节点、测速与出口地区识别、均衡分配及导出 CPA（CLIProxyAPI）认证包 / AGY JSON。
-- **OAuth / RT 额度与活性巡检**：支持本机环回 PKCE OAuth 授权、后台批量自动 OAuth、定时 0-Token 额度刷新、账号地区/年龄/付款资料/家庭组探测、以及人工手动启动的短信验证队列（可选接入 5sim）。
+> **ChromeDeck** is a 100% local-first Windows desktop workspace for managing dozens or hundreds of isolated Chrome profiles. Each account gets its own UUID-isolated browser profile, dedicated authenticated HTTP/SOCKS5 proxy bridge, Windows DPAPI encrypted credential & 2FA vault, an always-on-top quick-switcher & native autofill assistant, and optional OAuth/quota inspection — with **zero cloud sync, zero telemetry, and zero per-profile fees**.
 
 ---
 
-## 快速开始
+## ✨ Why ChromeDeck?
 
-### 方式一：下载便携包（Windows x64）
-1. 从 [GitHub Releases](https://github.com/QingMU-9917/ChromeDeck/releases) 下载 `ChromeDeck-<version>-win-x64.zip` 并解压到任意目录。
-2. 双击 `ChromeDeck.exe` 启动（需本机安装 Google Chrome）。
+| Capability | ChromeDeck (MIT) | Native Chrome Profiles | Commercial Antidetect Browsers |
+| :--- | :---: | :---: | :---: |
+| **100% Free & Open Source** | ✅ Unlimited profiles | ✅ | ❌ Paid per profile / seat |
+| **Zero Cloud Sync / Local Only** | ✅ SQLite + Windows DPAPI | ✅ | ❌ Often syncs credentials to cloud |
+| **Per-Profile Authenticated Proxy (HTTP & SOCKS5)** | ✅ Built-in local auth bridge (no extensions, no auth popups) | ❌ Manual global proxy or extensions | ✅ |
+| **Encrypted Password + Live TOTP 2FA Vault** | ✅ RFC 6238 live countdown + 1-click copy | ❌ | ⚠️ Basic |
+| **Zero-Flag Native Autofill (`--enable-automation` free)** | ✅ Windows UI Automation floating helper | ❌ | ⚠️ Often CDP/extension injected |
+| **Safe Email Rename & Smart Multi-Delimiter Import** | ✅ Preserves UUID profiles, auto-verifies RT ownership | ❌ | ⚠️ Limited |
+| **Hardware Fingerprint Kernel Isolation (Optional)** | ✅ Isolated `--shardx` profile dirs alongside Chrome | ❌ | ✅ |
 
-### 方式二：从源码运行与打包
+---
 
-环境要求：Windows 10/11 + Node.js >= 22。
+## 🖼️ Screenshots
+
+<table>
+  <tr>
+    <td width="50%">
+      <b>Dark Obsidian Mode &amp; 8 Themes</b><br/>
+      <sub>8 built-in themes + custom accent picker, compact row density &amp; hideable columns.</sub>
+      <br/><br/>
+      <img src="docs/screenshots/theme-obsidian.png" alt="Dark Obsidian Theme" />
+    </td>
+    <td width="50%">
+      <b>Global Command Palette (<code>Ctrl+K</code>)</b><br/>
+      <sub>Jump directly to any account, launch browser, pop floating UI, or trigger actions from keyboard.</sub>
+      <br/><br/>
+      <img src="docs/screenshots/command-palette.png" alt="Command Palette" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <b>Multi-Format Import &amp; RT Ownership Guard</b><br/>
+      <sub>Supports <code>----</code>, <code>:</code>, <code>：</code>, Tab, CSV &amp; JSON with live preview and automatic mismatch interception.</sub>
+      <br/><br/>
+      <img src="docs/screenshots/import-verify.png" alt="Batch Import & Verification" />
+    </td>
+    <td width="50%">
+      <b>DPAPI Proxy Pool &amp; Latency Probing</b><br/>
+      <sub>Import HTTP/SOCKS5 proxies or local Clash nodes, probe exit country/latency, and balance-assign.</sub>
+      <br/><br/>
+      <img src="docs/screenshots/proxy-pool.png" alt="Encrypted Proxy Pool" />
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <b>Always-on-Top Floating Assistant &amp; Quick-Switcher</b><br/>
+  <sub>Search &amp; switch accounts without leaving Chrome, filter by running windows, 1-click copy/fill 2FA &amp; credentials.</sub><br/><br/>
+  <img src="docs/screenshots/floating-switcher.png" alt="Floating Quick Switcher" width="380" />
+</p>
+
+---
+
+## 🚀 Key Features
+
+### 1. Strict Browser Profile Isolation & Anti-Leak Defaults
+- **UUID-Isolated Profile Directories**: Every account maps to `data/profiles/<uuid>` (and optional `data/profiles/<uuid>--shardx` when using a separate Chromium fingerprint kernel), preventing cross-account or cross-kernel cookie corruption.
+- **Built-in Local Proxy Auth Bridge**: Spawns lightweight local loopback bridges (`desktop/proxy-bridge.cjs`) that inject HTTP Basic / SOCKS5 authentication upstream — Chrome launches cleanly with `--proxy-server` and never prompts for proxy credentials.
+- **Anti-Leak Defaults**: Enforces WebRTC non-proxied UDP blocking (`disable_non_proxied_udp`), deterministic per-account window sizes, and optional region-matched `--lang`.
+- **Portable Data Directory**: Stores everything in `./data` beside the executable (or any custom path via `data-dir.txt` / `CHROME_ACCOUNT_WORKSPACE_DATA_DIR`), keeping `C:\` clean.
+
+### 2. Local DPAPI Encrypted Vaults & Data Safety
+- **Windows DPAPI (`safeStorage`) Encryption**: Passwords, TOTP secrets, recovery codes, proxy credentials, OAuth client secrets, refresh tokens, and 7-day soft-delete recycle bin snapshots are encrypted and bound to the local Windows user account.
+- **Safe Email Rename**: Mistyped an imported email? Unlock and fix it in the account editor without losing the UUID-linked Chrome profile, secrets, or history.
+- **7-Day Encrypted Recycle Bin**: Accidentally deleted accounts can be restored individually or by batch with full secrets intact.
+
+### 3. Power-User Desktop Experience
+- **High-Density Workspace**: Clickable header sorting, custom groups, Shift range selection, 16-item right-click context menu, double-click inline note editing, compact density toggle, and hideable columns.
+- **Non-Blocking Background Tasks**: Collapse long batch operations into a live background capsule with system notifications on completion.
+- **Keyboard-First & System Tray**: `Ctrl+K` command palette, `Ctrl+N` / `Ctrl+F` shortcuts, floating toast notifications, and optional minimize-to-tray background operation.
+- **Floating Assistant & Native Autofill**: Always-on-top compact helper with searchable quick-switcher, live RFC 6238 2FA countdown, and Windows UI Automation autofill (no `--enable-automation` flag).
+
+### 4. Smart Multi-Delimiter Import, OAuth & Optional Workflows
+- **Smart Import Engine**: Parses `----`, `--`, Tab, `|`, `;`, `,`, English `:`, full-width `：`, CSV (with optional `RT` column), and JSON arrays — automatically protecting `otpauth://` URIs, passwords containing colons/commas, and `--` inside refresh tokens.
+- **Pre-Save RT Ownership Verification**: Optionally exchanges each imported refresh token to verify its real Google email via `userinfo` before binding, catching mismatched/revoked tokens with one-click reassignment or email correction.
+- **Optional OAuth, Quota & Verification Modules**: Loopback PKCE OAuth authorization, background quota refresh, region/age/payment/family-group inspection, CPA/AGY export, and a manually triggered SMS verification queue.
+
+---
+
+## 🔒 Architecture & Security
+
+```mermaid
+flowchart LR
+    UI["Renderer UI (Sandbox + Strict CSP)"] -->|Preload IPC| Main["Electron Main Process"]
+    Main --> DB["SQLite Store (Metadata & Quota)"]
+    Main --> Vault["DPAPI Vaults (Passwords / 2FA / Proxy / RT / Trash)"]
+    Main --> Bridge["Local Auth Proxy Bridge (HTTP / SOCKS5)"]
+    Main --> UIA["Windows UI Automation (Zero-Flag Autofill)"]
+    Bridge --> Chrome["Isolated Chrome / Optional ShardX Profiles"]
+    UIA -.-> Chrome
+```
+
+- **Strict Electron Hardening**: Every window runs with `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`, and strict CSP (`default-src 'self'; script-src 'self'; style-src 'self'`).
+- **Zero Hardcoded Secrets**: No OAuth `client_secret` is embedded in this repository. Credentials are supplied by the user via DPAPI UI settings or environment variables.
+- See [SECURITY.md](SECURITY.md) for the full threat model and vulnerability disclosure policy.
+
+---
+
+## ⚡ Quick Start
+
+### Option 1: Portable Windows Build (Recommended)
+1. Download `ChromeDeck-<version>-win-x64.zip` from **[GitHub Releases](https://github.com/QingMU-9917/ChromeDeck/releases/latest)**.
+2. Extract to any folder and double-click **`ChromeDeck.exe`** (requires Google Chrome installed on Windows).
+
+> **Note on Windows SmartScreen**: Because open-source portable builds are not yet signed with a paid EV code-signing certificate, Windows Defender SmartScreen may display an *"Unknown publisher"* prompt on first launch. Click **More info → Run anyway**, or build directly from source below.
+
+### Option 2: Run or Package from Source
+Requirements: **Windows 10/11 (x64)** and **Node.js >= 22**.
 
 ```bash
 git clone https://github.com/QingMU-9917/ChromeDeck.git
 cd ChromeDeck
 npm install
-npm test             # 运行全部单元测试
-npm start            # 启动开发预览
-npm run package:win  # 打包 Windows 便携目录与 release/ChromeDeck-*.zip
+npm test             # Run all 76 unit tests
+npm start            # Auto-installs Electron binary if missing, then launches app
+npm run package:win  # Builds portable folder & release/ChromeDeck-*.zip
 ```
-
-> 国内网络环境如遇 Electron 下载较慢，可临时指定镜像：
-> ```powershell
-> $env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
-> npm install --registry=https://registry.npmmirror.com
-> ```
 
 ---
 
-## 配置说明
+## ⚙️ Optional Configuration
 
-### 1. OAuth 客户端凭据（环境变量或界面加密配置）
-开源版本**不内置任何硬编码 OAuth `client_id` / `client_secret`**。如果你仅使用多 Chrome Profile 隔离、密码/2FA 管理与代理池功能，无需配置。
+### 1. OAuth Client Credentials (Only Needed for OAuth / RT Features)
+If you only use ChromeDeck as an isolated multi-Chrome profile, proxy, and 2FA manager, **no OAuth setup is required**.
 
-如需使用网页 OAuth 授权、RT 刷新、归属核验或额度巡检，可通过以下任一方式提供你自己的 Google OAuth Desktop Client 凭据：
-
-- **方式 A（推荐，界面配置）**：打开工作台左下角 **「全局设置」 → 「4. OAuth 客户端凭据」** 填入 `Client ID` 与 `Client Secret`，应用会通过 Windows DPAPI 加密保存至 `<dataDir>/credentials/oauth-client.json`。
-- **方式 B（环境变量）**：启动前设置环境变量：
+To enable Google OAuth login, RT refresh, ownership verification, or quota sync, supply your own Google OAuth Desktop Client credentials via either method:
+- **UI Settings (Recommended)**: Open **Global Settings → 4. OAuth Client Credentials** and save (encrypted via Windows DPAPI in `<dataDir>/credentials/oauth-client.json`).
+- **Environment Variables**:
   ```powershell
   $env:CAW_OAUTH_CLIENT_ID="your-client-id.apps.googleusercontent.com"
   $env:CAW_OAUTH_CLIENT_SECRET="your-client-secret"
   ```
-  （界面配置优先级高于环境变量；清除本地配置后自动回退环境变量。）
 
-### 2. 可选外部扩展：`google-qr-sms-helper`（按需自行加载）
-本仓库**不包含也不分发**任何第三方浏览器扩展。如需在「验证」功能中按需加载外部的 `google-qr-sms-helper`（MIT，上游仓库：`havenicec/google-qr-sms-helper`），请自行下载并解压到以下任意位置之一（按查找优先级排序）：
+### 2. Optional External Extension (`google-qr-sms-helper`)
+This repository **does not bundle or distribute** third-party browser extensions. If you wish to load the external MIT extension `google-qr-sms-helper` on demand during verification, extract it to any of the following lookup paths:
+1. Custom env var: `CAW_QR_SMS_HELPER_DIR=<path-to-extension>`
+2. Data directory: `<dataDir>\extensions\google-qr-sms-helper\manifest.json`
+3. User home: `%USERPROFILE%\chrome-ext\google-qr-sms-helper\manifest.json`
 
-1. 通过环境变量显式指定目录：`CAW_QR_SMS_HELPER_DIR=<你的扩展目录>`
-2. 放在工作台数据目录：`<dataDir>\extensions\google-qr-sms-helper\manifest.json`
-3. 放在用户目录：`%USERPROFILE%\chrome-ext\google-qr-sms-helper\manifest.json`
-4. 放在程序目录同级：`extensions\google-qr-sms-helper\manifest.json`
-
-未安装该外部扩展不影响工作台其他任何功能。
-
-### 3. 可选硬件指纹内核（ShardX Chromium）
-若需为部分账号启用独立指纹内核，请将自行获取的内核放入程序同级 `runtime/shardx-chromium/ShardX-Windows/chrome.exe`，或在「全局设置」中手动指定路径。
+### 3. Optional Fingerprint Kernel (ShardX Chromium)
+Place your own ShardX Chromium binary at `runtime/shardx-chromium/ShardX-Windows/chrome.exe` beside the app, or set a custom path in **Global Settings**.
 
 ---
 
-## 安全与架构
+## 🗺️ Roadmap
 
-- **Electron 沙箱隔离**：主窗口与置顶浮窗均启用 `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false`，并执行严格 CSP（`default-src 'self'; script-src 'self'; style-src 'self'`）。
-- **DPAPI 本机绑定**：敏感凭据与 Windows 当前登录用户绑定加密；如需跨机器迁移，请在界面主动导出后再导入。
-- 详细安全模型与漏洞反馈流程见 [SECURITY.md](SECURITY.md)。
+- [x] UUID-isolated multi-Chrome profiles & per-profile HTTP/SOCKS5 auth proxy bridge
+- [x] Windows DPAPI encrypted vaults (passwords, TOTP, proxy pool, RT, 7-day trash)
+- [x] 8 themes, `Ctrl+K` command palette, system tray, non-blocking background tasks & floating quick-switcher
+- [x] Safe email rename, smart colon/RT co-import & automatic RT ownership verification
+- [x] Automated Windows portable CI & Release builds via GitHub Actions
+- [ ] **In-app English / Chinese UI switcher (i18n)**
+- [ ] **Passphrase-encrypted cross-machine workspace backup & restore (AES-256-GCM)**
+- [ ] **Lightweight GitHub Release update checker**
+- [ ] **Modular feature toggles** (hide OAuth/RT/5sim panels for pure multi-profile users)
 
-## 免责声明
+Have an idea or want to help build one of these? Join [GitHub Discussions](https://github.com/QingMU-9917/ChromeDeck/discussions) or read [CONTRIBUTING.md](CONTRIBUTING.md)!
 
-本项目仅供个人多账号环境隔离、本地浏览器 Profile 管理与开发测试学习使用。请严格遵守所在地区法律法规及各服务提供商的服务条款，使用本项目产生的任何后果由使用者自行承担。
+---
 
-## 致谢与许可
+## ⭐ Star History
 
-- 基于 [MIT License](LICENSE) 开源。
-- Windows Chrome 探测与独立 Profile 启动思路延续自 [gorkys/chromeProfileManage](https://github.com/gorkys/chromeProfileManage)（MIT）。完整第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+<a href="https://star-history.com/#QingMU-9917/ChromeDeck&Date">
+  <img src="https://api.star-history.com/svg?repos=QingMU-9917/ChromeDeck&type=Date" alt="Star History Chart" width="680" />
+</a>
+
+---
+
+## ⚠️ Disclaimer & License
+
+- **Disclaimer**: ChromeDeck is built for personal multi-account browser isolation, local workspace organization, and development testing. Users are solely responsible for complying with applicable laws and the Terms of Service of any third-party platforms they access.
+- **License**: Released under the [MIT License](LICENSE).
+- **Credits**: Original Windows Chrome detection and isolated profile launch concepts inspired by [gorkys/chromeProfileManage](https://github.com/gorkys/chromeProfileManage) (MIT). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

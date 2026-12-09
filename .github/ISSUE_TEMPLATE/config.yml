@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions (Q&A & Ideas)
+    url: https://github.com/QingMU-9917/ChromeDeck/discussions
+    about: Ask usage questions or share workflow ideas with the community.
+  - name: Security Vulnerability Report
+    url: https://github.com/QingMU-9917/ChromeDeck/security
+    about: Privately report security issues instead of opening a public issue.

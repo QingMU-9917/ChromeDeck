@@ -1,0 +1,47 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in ChromeDeck
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve ChromeDeck! Please **remove any real emails, passwords, proxies, or tokens** before submitting screenshots or logs.
+  - type: input
+    id: version
+    attributes:
+      label: ChromeDeck Version
+      description: e.g. v0.10.0 (portable zip or built from source)
+      placeholder: v0.10.0
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows & Chrome Version
+      description: e.g. Windows 11 24H2 / Chrome 135
+      placeholder: Windows 11 / Chrome ...
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open ChromeDeck...
+        2. Click '...'
+        3. Observe error...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots / Error Message (Sanitized)
+      description: Paste any sanitized error text or drop screenshots here.
