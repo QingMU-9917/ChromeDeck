@@ -24,6 +24,7 @@ const COUNTRY_CHANGE_URL = "https://policies.google.com/country-association-form
 const FAMILY_DETAILS_URL = "https://myaccount.google.com/family/details?hl=zh-CN";
 const PAYMENTS_SETTINGS_URL = "https://payments.google.com/gp/w/u/0/home/settings?hl=zh-CN";
 const PAYMENTS_SETTINGS_PUBLIC_URL = "https://payments.google.com/gp/w/u/0/home/settings";
+const MYACCOUNT_PAYMENTS_URL = "https://myaccount.google.com/payments-and-subscriptions?hl=zh-CN";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 
@@ -115,7 +116,7 @@ function parsePaymentProfilePage(url, text) {
     return { signedIn: false, paymentProfileStatus: "unknown" };
   }
 
-  const hasProfileSignals = /支付资料状态|关闭支付资料|付款用户|管理付款用户|付款资料\s*ID|Payments profile status|Close payments profile|Manage payments users|Payments profile ID|Payments profile/i;
+  const hasProfileSignals = /支付资料状态|付款资料状态|关闭支付资料|关闭付款资料|付款用户|管理付款用户|付款资料\s*ID|Payments profile status|Close payments profile|Manage payments users|Payments profile ID|Payments profile/i;
   const noProfileSignals = /Add a payment method|添加付款方式|新增付款方式|Set up Google Pay|Create a payments profile|创建付款资料|お支払い方法を追加/i;
 
   if (/payments\.google\.com\/.*\/signup\b/i.test(href)) {
@@ -131,6 +132,98 @@ function parsePaymentProfilePage(url, text) {
     return { signedIn: true, paymentProfileStatus: "no_profile" };
   }
   return { signedIn: true, paymentProfileStatus: "unknown" };
+}
+
+/**
+ * 纯函数：判断当前 payments.google.com 落点是否为敏感付款信息重验拦截页（/gp/w/home/reauthprompt）。
+ * Google 对已绑卡/含敏感信息的付款资料会强制跳转至该页，而非直接 302 到 /home/signup。
+ */
+function isPaymentReauthPrompt(url, text) {
+  const href = String(url || "");
+  const raw = String(text || "");
+  if (/payments\.google\.com\/.*\/reauthprompt\b/i.test(href)) return true;
+  if (
+    /payments\.google\.com/i.test(href)
+    && /需完成验证才能查看付款信息|为了查看您的\s*Google\s*Payments\s*信息|重新验证提示|Verify\s+it(?:'|’)s\s+you[\s\S]{0,80}payment|Verify\s+to\s+view\s+your\s+payments|confirm\s+your\s+identity[\s\S]{0,80}payments/i.test(raw)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 纯函数：解析免重验的 myaccount.google.com/payments-and-subscriptions 页面，
+ * 用于在 payments.google.com 触发 /home/reauthprompt 时交叉实锤是否已绑付款方式或已有付款资料。
+ */
+function parseMyAccountPaymentsPage(url, text, hrefs = []) {
+  const href = String(url || "");
+  const raw = String(text || "");
+  const links = Array.isArray(hrefs) ? hrefs.map((x) => String(x || "")) : [];
+
+  if (/accounts\.google\.com/i.test(href)) {
+    return {
+      signedIn: false,
+      hasSavedPaymentMethods: false,
+      hasSetupPrompt: false,
+      hasActiveSubscription: false,
+      paymentProfileStatus: "unknown",
+    };
+  }
+
+  const hasManageMethodLink = links.some((u) =>
+    /myaccount\.google\.com\/paymentmethods(?:\?|#|$)/i.test(u)
+    || /wallet\.google\.com\/\?[^#]*\bp=paymentmethods\b/i.test(u),
+  );
+  const hasSavedCardText = /管理付款方式|管理付款方法|Manage\s+payment\s+methods|お支払い方法を管理/i.test(raw)
+    || /(?:Mastercard|Visa|Amex|American\s+Express|Discover|JCB|PayPal|Bybit|Debit|Credit)[^\r\n]{0,24}[•*]{4}\s*\d{4}/i.test(raw)
+    || /[•]{4}\s*\d{4}/.test(raw);
+  const hasSavedPaymentMethods = hasManageMethodLink || hasSavedCardText;
+
+  const hasSetupPrompt = links.some((u) => /\/paymentmethods\/addfromalert\b/i.test(u))
+    || /继续设置您的账号[\s\S]{0,80}(?:添加银行卡|添加卡)|Finish\s+setting\s+up\s+your\s+account[\s\S]{0,80}(?:add\s+a\s+card|Google\s+Wallet)/i.test(raw);
+
+  const hasActiveSubscription = /(?:管理订阅|Manage\s+subscriptions)/i.test(raw)
+    && /(?:续订日期|Renews|Next\s+billing|自动续订|Expires)/i.test(raw);
+
+  return {
+    signedIn: true,
+    hasSavedPaymentMethods,
+    hasSetupPrompt,
+    hasActiveSubscription,
+    paymentProfileStatus: hasSavedPaymentMethods ? "has_profile" : "unknown",
+  };
+}
+
+/**
+ * 纯函数：结合 payments.google.com 主探测、reauthprompt 稳定态与 myaccount 二次核验，输出最终付款资料结论。
+ */
+function resolvePaymentProfileDecision({ primary, reauthPrompted = false, myAccount = null } = {}) {
+  const base = primary || { signedIn: true, paymentProfileStatus: "unknown" };
+  if (base.signedIn === false) {
+    return { signedIn: false, paymentProfileStatus: "unknown", reason: "not_signed_in" };
+  }
+  if (base.paymentProfileStatus === "has_profile") {
+    return { signedIn: true, paymentProfileStatus: "has_profile", reason: "settings_page" };
+  }
+  if (base.paymentProfileStatus === "no_profile") {
+    return { signedIn: true, paymentProfileStatus: "no_profile", reason: "signup_redirect" };
+  }
+  if (reauthPrompted) {
+    if (myAccount) {
+      if (myAccount.signedIn === false) {
+        return { signedIn: false, paymentProfileStatus: "unknown", reason: "not_signed_in" };
+      }
+      if (myAccount.hasSavedPaymentMethods || myAccount.hasActiveSubscription) {
+        return { signedIn: true, paymentProfileStatus: "has_profile", reason: "reauth_myaccount_verified" };
+      }
+      if (!myAccount.hasSetupPrompt) {
+        return { signedIn: true, paymentProfileStatus: "has_profile", reason: "reauth_profile_protected" };
+      }
+      return { signedIn: true, paymentProfileStatus: "unknown", reason: "reauth_ambiguous" };
+    }
+    return { signedIn: true, paymentProfileStatus: "unknown", reason: "reauth_unverified" };
+  }
+  return { signedIn: true, paymentProfileStatus: "unknown", reason: "timeout" };
 }
 
 /**
@@ -508,34 +601,56 @@ async function probeAccountProfile({ browser, profileDir, account, bridgeProxyUr
     if (!browserWs) throw new Error("后台 Chrome 启动超时。");
 
     let pageWs = "";
+    let initialPageUrl = "";
     for (let i = 0; i < 20; i++) {
       try {
         const list = await fetchJson(`http://127.0.0.1:${port}/json`, 1500);
-        const page = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
-        if (page) { pageWs = page.webSocketDebuggerUrl; break; }
+        const page = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl && /policies\.google\.com/i.test(String(t.url || "")))
+          || list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+        if (page) {
+          pageWs = page.webSocketDebuggerUrl;
+          initialPageUrl = String(page.url || "");
+          break;
+        }
       } catch { /* retry */ }
       await sleep(200);
     }
     if (!pageWs) throw new Error("未获取到探测标签页。");
 
+    if (!/policies\.google\.com/i.test(initialPageUrl)) {
+      try { await cdpSend(pageWs, "Page.navigate", { url: TERMS_URL }, 5000); } catch { /* ignore */ }
+    }
+
     // 1. 等待 policies.google.com/terms 渲染并解析关联地区 + 条款生效日
     let termsData = { signedIn: false, country: "", effectiveDate: "" };
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 28; i++) {
       await sleep(300);
-      const res = await cdpSend(pageWs, "Runtime.evaluate", {
-        expression: `(() => {
-          const txt = document.body ? document.body.innerText : "";
-          const hasSignInBtn = Boolean(document.querySelector('a[href*="accounts.google.com/ServiceLogin"]'));
-          return JSON.stringify({ ready: document.readyState === "complete", txt, hasSignInBtn });
-        })()`,
-        returnByValue: true,
-      });
-      const parsed = JSON.parse(res?.result?.value || "{}");
+      let parsed = null;
+      try {
+        const res = await cdpSend(pageWs, "Runtime.evaluate", {
+          expression: `(() => {
+            const txt = document.body ? document.body.innerText : "";
+            const hasSignInBtn = Boolean(document.querySelector('a[href*="accounts.google.com/ServiceLogin"]'));
+            return JSON.stringify({ ready: document.readyState === "complete", href: location.href, txt, hasSignInBtn });
+          })()`,
+          returnByValue: true,
+        }, 4000);
+        parsed = JSON.parse(res?.result?.value || "{}");
+      } catch {
+        continue;
+      }
+      const onTerms = Boolean(parsed.href && /policies\.google\.com/i.test(parsed.href));
+      if (!onTerms) {
+        if (i === 4) {
+          try { await cdpSend(pageWs, "Page.navigate", { url: TERMS_URL }, 5000); } catch { /* ignore */ }
+        }
+        continue;
+      }
       if (parsed.txt && (parsed.txt.includes("国家/地区版本") || parsed.txt.includes("Country version"))) {
         termsData = parseTermsPage(parsed.txt, parsed.hasSignInBtn);
         break;
       }
-      if (parsed.ready && i >= 12) {
+      if (parsed.ready && parsed.txt && parsed.txt.length > 80 && i >= 12) {
         termsData = parseTermsPage(parsed.txt, parsed.hasSignInBtn);
         break;
       }
@@ -564,10 +679,16 @@ async function probeAccountProfile({ browser, profileDir, account, bridgeProxyUr
     }
 
     // 3. 若已登录，顺手探测付款资料状态（已有付款资料 / 无付款资料）
-    let paymentData = { signedIn: termsData.signedIn, paymentProfileStatus: "unknown" };
+    //    若 payments.google.com 触发敏感信息重验拦截（/gp/w/home/reauthprompt），
+    //    等待稳定后再跳免重验的 myaccount.google.com/payments-and-subscriptions 交叉实锤。
+    let paymentData = { signedIn: termsData.signedIn, paymentProfileStatus: "unknown", reason: "skipped" };
     if (termsData.signedIn) {
       try {
         await cdpSend(pageWs, "Page.navigate", { url: PAYMENTS_SETTINGS_URL });
+        let primary = { signedIn: true, paymentProfileStatus: "unknown" };
+        let reauthHits = 0;
+        let reauthStable = false;
+
         for (let i = 0; i < 25; i++) {
           await sleep(400);
           let p = null;
@@ -582,14 +703,69 @@ async function probeAccountProfile({ browser, profileDir, account, bridgeProxyUr
             }, 4000);
             p = JSON.parse(res?.result?.value || "{}");
           } catch {
-            // 页面从 /home/settings 跳转到 /home/signup 期间执行上下文会短暂销毁，继续轮询等待落地
+            // 页面从 /home/settings 跳转到 /home/signup 或 /home/reauthprompt 期间执行上下文会短暂销毁，继续轮询等待落地
             continue;
           }
-          if (p && p.href && /payments\.google\.com|accounts\.google\.com/i.test(p.href) && (p.ready || i >= 12)) {
-            paymentData = parsePaymentProfilePage(p.href, p.txt);
-            if (paymentData.paymentProfileStatus !== "unknown" || i >= 20) break;
+          if (!p || !p.href || !/payments\.google\.com|accounts\.google\.com/i.test(p.href)) continue;
+
+          if (isPaymentReauthPrompt(p.href, p.txt)) {
+            reauthHits += 1;
+            // 连续稳定命中 >= 4 轮（约 1.6s）且文档就绪，排除刚删资料瞬间经 reauthprompt 跳转 /signup 的短暂抖动
+            if (p.ready && reauthHits >= 4) {
+              reauthStable = true;
+              break;
+            }
+            continue;
+          }
+
+          reauthHits = 0;
+          if (p.ready || i >= 12) {
+            primary = parsePaymentProfilePage(p.href, p.txt);
+            if (!primary.signedIn || primary.paymentProfileStatus !== "unknown" || i >= 20) break;
           }
         }
+
+        let myAccount = null;
+        if (reauthStable && primary.paymentProfileStatus === "unknown" && primary.signedIn !== false) {
+          try {
+            await cdpSend(pageWs, "Page.navigate", { url: MYACCOUNT_PAYMENTS_URL });
+            for (let j = 0; j < 18; j++) {
+              await sleep(350);
+              let mp = null;
+              try {
+                const res = await cdpSend(pageWs, "Runtime.evaluate", {
+                  expression: `(() => JSON.stringify({
+                    ready: document.readyState === "complete",
+                    href: location.href,
+                    txt: document.body ? document.body.innerText : "",
+                    hrefs: Array.from(document.querySelectorAll("a[href]")).map((a) => a.href || "")
+                  }))()`,
+                  returnByValue: true,
+                }, 4000);
+                mp = JSON.parse(res?.result?.value || "{}");
+              } catch {
+                continue;
+              }
+              if (!mp || !mp.href) continue;
+              if (/accounts\.google\.com/i.test(mp.href)) {
+                myAccount = parseMyAccountPaymentsPage(mp.href, mp.txt, mp.hrefs);
+                break;
+              }
+              if (/myaccount\.google\.com\/payments-and-subscriptions/i.test(mp.href) && (mp.ready || j >= 10)) {
+                myAccount = parseMyAccountPaymentsPage(mp.href, mp.txt, mp.hrefs);
+                if (myAccount.hasSavedPaymentMethods || myAccount.hasSetupPrompt || (mp.ready && j >= 5)) {
+                  break;
+                }
+              }
+            }
+          } catch { /* non-fatal */ }
+        }
+
+        paymentData = resolvePaymentProfileDecision({
+          primary,
+          reauthPrompted: reauthStable,
+          myAccount,
+        });
       } catch { /* non-fatal */ }
     }
 
@@ -601,6 +777,7 @@ async function probeAccountProfile({ browser, profileDir, account, bridgeProxyUr
       ageStatus: ageData.ageStatus,
       ageMethods: ageData.methods || [],
       paymentProfileStatus: paymentData.paymentProfileStatus,
+      paymentProbeReason: paymentData.reason || "",
     };
   } finally {
     if (browserWs) {
@@ -1084,9 +1261,13 @@ module.exports = {
   FAMILY_DETAILS_URL,
   PAYMENTS_SETTINGS_URL,
   PAYMENTS_SETTINGS_PUBLIC_URL,
+  MYACCOUNT_PAYMENTS_URL,
   parseTermsPage,
   parseAgeVerificationPage,
   parsePaymentProfilePage,
+  isPaymentReauthPrompt,
+  parseMyAccountPaymentsPage,
+  resolvePaymentProfileDecision,
   parseFamilyDetailsPage,
   parseFamilyMemberPage,
   analyzeVerificationHistory,

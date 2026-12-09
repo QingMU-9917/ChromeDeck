@@ -1396,6 +1396,10 @@ async function probeProfileInfo(account, silent = false) {
           parts.push("已有付款资料");
         } else if (res.paymentProfileStatus === "no_profile") {
           parts.push("无付款资料");
+        } else if (res.paymentProbeReason === "reauth_ambiguous" || res.paymentProbeReason === "reauth_unverified") {
+          parts.push("付款资料需重验");
+        } else if (res.paymentProfileStatus === "unknown") {
+          parts.push("付款资料未确认");
         }
         message(`✓ ${account.email} 读取完成：${parts.join(" · ") || "未发现可更新字段"}。`);
       }
@@ -1568,9 +1572,12 @@ async function runBatchProbe() {
         const res = await probeProfileInfo(acc, true);
         if (res && res.signedIn) {
           profileOk += 1;
-          if (res.region) summaryParts.push(`地区 ${res.region}`);
+          const regionText = res.country || res.region;
+          if (regionText) summaryParts.push(`地区 ${regionText}`);
           if (res.paymentProfileStatus === "has_profile") summaryParts.push("已有付款资料");
           else if (res.paymentProfileStatus === "no_profile") summaryParts.push("无付款资料");
+          else if (res.paymentProbeReason === "reauth_ambiguous" || res.paymentProbeReason === "reauth_unverified") summaryParts.push("付款资料需重验");
+          else summaryParts.push("付款资料未确认");
           if (res.ageStatus === "needs_birthday") summaryParts.push("缺生日");
           if (summaryParts.length === 0) summaryParts.push("资料已同步");
         } else if (res && !res.error && !res.signedIn) {

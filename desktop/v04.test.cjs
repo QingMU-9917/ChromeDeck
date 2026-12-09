@@ -1579,6 +1579,105 @@ test("profile-probe: parsePaymentProfilePage 精准区分已有付款资料 / �
   assert.deepEqual(notSigned, { signedIn: false, paymentProfileStatus: "unknown" });
 });
 
+test("profile-probe: reauthprompt 重验拦截页与 myaccount 钱包页交叉实锤付款资料", () => {
+  assert.equal(
+    profileProbe.isPaymentReauthPrompt(
+      "https://payments.google.com/gp/w/home/reauthprompt?hl=zh-CN&rtrp=/home/settings?hl%3Dzh-CN",
+      "付款中心 需完成验证才能查看付款信息 验证是您本人",
+    ),
+    true,
+  );
+  assert.equal(
+    profileProbe.isPaymentReauthPrompt(
+      "https://payments.google.com/gp/w/u/0/home/signup",
+      "payments center Add a payment method",
+    ),
+    false,
+  );
+
+  // 已绑卡账号在 myaccount/payments-and-subscriptions 的真实结构
+  const withCard = profileProbe.parseMyAccountPaymentsPage(
+    "https://myaccount.google.com/payments-and-subscriptions?hl=zh-CN",
+    "钱包和订阅 Google 钱包中的支付方式 Mastercard •••• 3459 添加付款方式 管理付款方式 1 订阅 Google One 30 GB 续订日期：2027年1月7日 管理订阅",
+    [
+      "https://wallet.google.com/?p=paymentmethods&eid=C123",
+      "https://myaccount.google.com/paymentmethods/add?ecc=AAA",
+      "https://myaccount.google.com/paymentmethods?ecc=BBB",
+    ],
+  );
+  assert.equal(withCard.signedIn, true);
+  assert.equal(withCard.hasSavedPaymentMethods, true);
+  assert.equal(withCard.hasSetupPrompt, false);
+  assert.equal(withCard.hasActiveSubscription, true);
+  assert.equal(withCard.paymentProfileStatus, "has_profile");
+
+  // 无付款资料账号在 myaccount 的真实结构（仅 /paymentmethods/add 与 /paymentmethods/addfromalert，无已保存卡）
+  const noProfileAccount = profileProbe.parseMyAccountPaymentsPage(
+    "https://myaccount.google.com/payments-and-subscriptions?hl=zh-CN",
+    "钱包和订阅 继续设置您的账号 在 Google 钱包中添加银行卡 关闭 添加卡 Google 钱包中的支付方式 添加付款方式 Google 钱包设置",
+    [
+      "https://myaccount.google.com/paymentmethods/addfromalert?ecc=AAA",
+      "https://myaccount.google.com/paymentmethods/add?ecc=BBB",
+    ],
+  );
+  assert.equal(noProfileAccount.signedIn, true);
+  assert.equal(noProfileAccount.hasSavedPaymentMethods, false);
+  assert.equal(noProfileAccount.hasSetupPrompt, true);
+  assert.equal(noProfileAccount.paymentProfileStatus, "unknown");
+
+  // 空壳付款资料（无卡，且无继续设置添加卡引导条）
+  const emptyProfileAccount = profileProbe.parseMyAccountPaymentsPage(
+    "https://myaccount.google.com/payments-and-subscriptions?hl=zh-CN",
+    "钱包和订阅 Google 钱包中的支付方式 添加付款方式 Google 钱包设置 订阅 您定期付款的订阅服务",
+    ["https://myaccount.google.com/paymentmethods/add?ecc=CCC"],
+  );
+  assert.equal(emptyProfileAccount.signedIn, true);
+  assert.equal(emptyProfileAccount.hasSavedPaymentMethods, false);
+  assert.equal(emptyProfileAccount.hasSetupPrompt, false);
+
+  // 未登录跳转到 accounts.google.com
+  const signedOutAccount = profileProbe.parseMyAccountPaymentsPage(
+    "https://accounts.google.com/v3/signin/confirmidentifier",
+    "登录 - Google 账号",
+    [],
+  );
+  assert.equal(signedOutAccount.signedIn, false);
+
+  // 综合裁决测试
+  assert.deepEqual(
+    profileProbe.resolvePaymentProfileDecision({
+      primary: { signedIn: true, paymentProfileStatus: "unknown" },
+      reauthPrompted: true,
+      myAccount: withCard,
+    }),
+    { signedIn: true, paymentProfileStatus: "has_profile", reason: "reauth_myaccount_verified" },
+  );
+  assert.deepEqual(
+    profileProbe.resolvePaymentProfileDecision({
+      primary: { signedIn: true, paymentProfileStatus: "unknown" },
+      reauthPrompted: true,
+      myAccount: emptyProfileAccount,
+    }),
+    { signedIn: true, paymentProfileStatus: "has_profile", reason: "reauth_profile_protected" },
+  );
+  assert.deepEqual(
+    profileProbe.resolvePaymentProfileDecision({
+      primary: { signedIn: true, paymentProfileStatus: "unknown" },
+      reauthPrompted: true,
+      myAccount: noProfileAccount,
+    }),
+    { signedIn: true, paymentProfileStatus: "unknown", reason: "reauth_ambiguous" },
+  );
+  assert.deepEqual(
+    profileProbe.resolvePaymentProfileDecision({
+      primary: { signedIn: true, paymentProfileStatus: "no_profile" },
+      reauthPrompted: false,
+      myAccount: null,
+    }),
+    { signedIn: true, paymentProfileStatus: "no_profile", reason: "signup_redirect" },
+  );
+});
+
 test("store + settings: 付款资料状态、自定义账号分组 CSV 往返与双模式分类配置落盘", () => {
   const d1 = tempDir();
   const d2 = tempDir();
