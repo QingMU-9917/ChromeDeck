@@ -1,6 +1,6 @@
 {
   "name": "chromedeck",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "ChromeDeck — Windows 本地多 Chrome Profile 账号隔离工作台（DPAPI 加密凭据与代理池、置顶浮窗自动填表、OAuth/RT 巡检与归属核验）",
   "license": "MIT",
   "author": "QingMU-9917",

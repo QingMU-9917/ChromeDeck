@@ -14,8 +14,12 @@ const readline = require("node:readline");
 
 const CAPTCHA_URL_RE = /challenge\/(recaptcha|ipp|dp|bc|iap|az|ootp|sk|pwd_reset)|captcha|turnstile|arkoselabs|hcaptcha/i;
 const CAPTCHA_TEXT_RE = /captcha|图形验证|图片验证|输入图中|人机验证|verify you are human|i'm not a robot/i;
+const SIGNIN_REJECTED_URL_RE = /accounts\.google\.com\/(?:v3\/)?signin\/rejected/i;
 const CONSENT_URL_RE = /accounts\.google\.com\/(signin\/oauth\/consent|signin\/oauth\/id)/i;
 const LOGGED_IN_URL_RE = /(myaccount\.google\.com|mail\.google\.com\/mail|console\.cloud\.google\.com)/i;
+const PAYMENTS_REAUTH_URL_RE = /payments\.google\.com\/.*\/reauthprompt\b/i;
+const PAYMENTS_REAUTH_BTN_RE = /^(验证是您本人|Verify\s+it(?:'|’)s\s+you|Verify)$/i;
+const PAYMENTS_DONE_URL_RE = /payments\.google\.com\/gp\/w\/(?:u\/\d+\/)?home\/(settings|paymentmethods|signup|activity|addressbook|subscriptionsandservices)\b/i;
 const GOOGLE_AUTH_HOST_RE = /accounts\.google\.com/i;
 
 const TOTP_URL_RE = /challenge\/totp|two[-_]?factor|2fa|mfa|otp/i;
@@ -125,7 +129,10 @@ function detectPageAction(snapshot, creds, doneSteps = new Set()) {
   const title = String(snapshot.title || "");
   const rawEdits = Array.isArray(snapshot.edits) ? snapshot.edits : [];
 
-  // 1. 严格安全边界：遇到人机验证码 / 手机验证 / 额外校验立即暂停
+  // 1. 严格安全边界：遇到人机验证码 / 手机验证 / Google 拒绝验证立即暂停
+  if (SIGNIN_REJECTED_URL_RE.test(url)) {
+    return { action: "pause_captcha", reason: "Google 拒绝了本次身份验证（无法验证当前环境/设备），已停止自动操作，请在浏览器中手动处理。" };
+  }
   if (
     CAPTCHA_URL_RE.test(url) ||
     CAPTCHA_TEXT_RE.test(title) ||
@@ -138,9 +145,26 @@ function detectPageAction(snapshot, creds, doneSteps = new Set()) {
   const submitBtn = findSubmitButton(snapshot);
   const submitIdx = submitBtn ? submitBtn.index : -1;
 
-  // 2. 已到达 OAuth 授权确认页或 Google 主页
+  // 1.5 Google 付款中心重新验证提示页（/gp/w/home/reauthprompt）：自动点击「验证是您本人」
+  if (PAYMENTS_REAUTH_URL_RE.test(url) && !doneSteps.has("payments_reauth")) {
+    const buttons = Array.isArray(snapshot.buttons) ? snapshot.buttons : [];
+    const verifyBtn = buttons.find((b) => PAYMENTS_REAUTH_BTN_RE.test(String(b?.name || "").trim()));
+    if (verifyBtn) {
+      return {
+        action: "click_button",
+        step: "payments_reauth",
+        buttonIndex: verifyBtn.index,
+        label: String(verifyBtn.name || "验证是您本人").trim(),
+      };
+    }
+  }
+
+  // 2. 已到达 OAuth 授权确认页、Google 主页或付款中心目标页
   if (CONSENT_URL_RE.test(url) && edits.length === 0) {
     return { action: "wait_consent", reason: "已进入 Google 授权确认页，请在浏览器中点击「继续 / 允许」。" };
+  }
+  if (PAYMENTS_DONE_URL_RE.test(url) && edits.length === 0) {
+    return { action: "done_logged_in", reason: "已进入 Google 付款中心页面，自动验证已完成。" };
   }
   if (LOGGED_IN_URL_RE.test(url) && edits.length === 0) {
     return { action: "done_logged_in", reason: "已进入 Google 账号主页，自动填登录已完成。" };
@@ -510,6 +534,27 @@ function createAutofillService({ getCredentialsForAccount, getProfileDirForAccou
             });
           }
           currentWatcher.timer = setTimeout(tick, 1200);
+          return;
+        }
+
+        if (decision.action === "click_button") {
+          currentWatcher.doneSteps.add(decision.step);
+          const clickRes = await sendWorker({
+            cmd: "click_button",
+            profileDir: currentWatcher.profileDir,
+            buttonIndex: decision.buttonIndex,
+          });
+          if (currentWatcher.stopped || watcher !== currentWatcher) return;
+          const btnLabel = decision.label || clickRes?.targetName || "确认按钮";
+          currentWatcher.lastMessage = `✓ 已自动点击「${btnLabel}」，等待进入身份校验页…`;
+          emitStatus({
+            active: true,
+            accountId: currentWatcher.accountId,
+            phase: "filled",
+            step: decision.step,
+            message: currentWatcher.lastMessage,
+          });
+          currentWatcher.timer = setTimeout(tick, 1400);
           return;
         }
 

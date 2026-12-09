@@ -15,6 +15,7 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
+const secretsMod = require("./secrets.cjs");
 
 const TERMS_URL = "https://policies.google.com/terms?hl=zh-CN";
 const AGE_VERIFY_URL = "https://myaccount.google.com/age-verification?hl=zh-CN";
@@ -224,6 +225,177 @@ function resolvePaymentProfileDecision({ primary, reauthPrompted = false, myAcco
     return { signedIn: true, paymentProfileStatus: "unknown", reason: "reauth_unverified" };
   }
   return { signedIn: true, paymentProfileStatus: "unknown", reason: "timeout" };
+}
+
+const REAUTH_REJECTED_URL_RE = /accounts\.google\.com\/(?:v3\/)?signin\/rejected/i;
+const REAUTH_REJECTED_TEXT_RE = /我们无法验证您的身份|We\s+couldn(?:'|’)t\s+verify\s+it(?:'|’)s\s+you/i;
+const REAUTH_MANUAL_URL_RE = /challenge\/(recaptcha|ipp|dp|bc|iap|az|ootp|sk|pwd_reset)|captcha|turnstile|arkoselabs/i;
+const REAUTH_MANUAL_TEXT_RE = /captcha|图形验证|人机验证|verify you are human|输入图中|接收验证码的手机|发送短信|passkey|通行密钥/i;
+const REAUTH_VERIFY_BTN_RE = /^(验证是您本人|Verify\s+it(?:'|’)s\s+you|Verify)$/i;
+const CLOSE_PROFILE_BTN_RE = /^(关闭支付资料|关闭付款资料|Close\s+payments\s+profile)$/i;
+
+/**
+ * 纯函数：驱动 Google 付款中心重新验证（reauthprompt -> TOTP/密码 -> settings/signup）的下一步动作。
+ */
+function detectPaymentsReauthStep(state, credentials = {}, doneSteps = new Set()) {
+  const href = String(state?.href || "");
+  const text = String(state?.text || "");
+  const ready = String(state?.ready || "") === "complete" || state?.ready === true;
+  const buttons = Array.isArray(state?.buttons) ? state.buttons : [];
+  const inputs = Array.isArray(state?.inputs) ? state.inputs : [];
+
+  if (/payments\.google\.com\/.*\/signup\b/i.test(href)) {
+    return { action: "done_no_profile", reason: "已重定向至付款中心注册页（无付款资料）。" };
+  }
+  if (/payments\.google\.com\/.*\/settings\b/i.test(href) && !/reauthprompt/i.test(href)) {
+    if (ready && text.length > 60) {
+      return { action: "done_settings", reason: "已进入 Google 付款中心设置页。" };
+    }
+    return { action: "wait" };
+  }
+  if (REAUTH_REJECTED_URL_RE.test(href) || (/accounts\.google\.com/i.test(href) && REAUTH_REJECTED_TEXT_RE.test(text))) {
+    return { action: "rejected", reason: "Google 拒绝了本次身份验证（无法验证当前环境/设备），已停止重试。" };
+  }
+  if (REAUTH_MANUAL_URL_RE.test(href) || (/accounts\.google\.com/i.test(href) && REAUTH_MANUAL_TEXT_RE.test(text))) {
+    return { action: "manual_required", reason: "需要人机/手机等额外人工验证，已安全暂停。" };
+  }
+
+  if (isPaymentReauthPrompt(href, text) && ready && !doneSteps.has("click_verify")) {
+    const btn = buttons.find((b) => REAUTH_VERIFY_BTN_RE.test(String(b?.text || "").trim()));
+    if (btn) {
+      return { action: "click_verify", step: "click_verify", button: btn };
+    }
+  }
+
+  if (/accounts\.google\.com/i.test(href) && ready) {
+    const totpInput = inputs.find((i) =>
+      /challenge\/totp/i.test(href)
+      || /totp|pin|otp/i.test(`${i?.id || ""} ${i?.name || ""} ${i?.aria || ""}`),
+    );
+    if ((/challenge\/totp/i.test(href) || totpInput) && totpInput && !doneSteps.has("totp")) {
+      if (!String(credentials?.totpSecret || "").trim()) {
+        return { action: "missing_cred", step: "totp", reason: "页面需要 2FA 动态验证码，但该账号尚未保存 2FA 密钥。" };
+      }
+      return { action: "fill_totp", step: "totp", input: totpInput };
+    }
+
+    const pwdInput = inputs.find((i) => String(i?.type || "").toLowerCase() === "password");
+    if (pwdInput && !doneSteps.has("password")) {
+      if (!String(credentials?.password || "")) {
+        return { action: "missing_cred", step: "password", reason: "页面需要登录密码，但该账号尚未保存密码。" };
+      }
+      return { action: "fill_password", step: "password", input: pwdInput };
+    }
+  }
+
+  return { action: "wait" };
+}
+
+/**
+ * 纯函数：从付款设置页顶层文本、embedded_settings 同源 iframe 与 myaccount 页面提取结构化付款资料详情。
+ */
+function parsePaymentProfileDetails({ topText = "", iframeTexts = [], myAccountText = "", myAccountHrefs = [] } = {}) {
+  const iframeJoined = (Array.isArray(iframeTexts) ? iframeTexts.map((x) => String(x || "")) : [])
+    .join("\n")
+    .replace(/\r/g, "");
+  const topNorm = String(topText || "").replace(/\r/g, "");
+  const norm = iframeJoined ? `${iframeJoined}\n${topNorm}` : topNorm;
+
+  const extractFrom = (re, primary = iframeJoined, fallback = norm) => {
+    const m1 = primary ? primary.match(re) : null;
+    if (m1) return m1;
+    return fallback ? fallback.match(re) : null;
+  };
+
+  let profileId = "";
+  const mId = extractFrom(/(?:支付资料\s*ID|付款资料\s*ID|Payments\s+profile\s+ID)\s*[：:\n\r\t ]*([\d-]{8,24})/i)
+    || extractFrom(/ID[：:]\s*(\d{4}-\d{4}-\d{4})/i)
+    || extractFrom(/\b(\d{4}-\d{4}-\d{4})\b/);
+  if (mId) profileId = mId[1].trim();
+
+  let country = "";
+  const mCountry = extractFrom(/(?:国家\/地区|Country\/Region)\s*[：:\n\r\t ]*([^\n\r]{2,48}?)(?=\s*(?:账号类型|Account\s+type|美国免税|姓名|Name|地址|Address|\n|$))/i);
+  if (mCountry) country = mCountry[1].replace(/\s+/g, " ").trim();
+
+  let accountType = "";
+  const mType = extractFrom(/(?:账号类型|Account\s+type)\s*[：:\n\r\t ]*(个人|企业|公司|组织|Individual|Business|Organization)/i);
+  if (mType) accountType = mType[1].trim();
+
+  let name = "";
+  const mName = extractFrom(/(?:姓名|Name)\s*[：:\n\r\t ]*([^\n\r]{1,60}?)(?=\s*(?:地址|Address|电话号码|Phone|\n|$))/i);
+  if (mName) name = mName[1].replace(/\s+/g, " ").trim();
+
+  let address = "";
+  const mAddr = extractFrom(/(?:地址|Address)\s*[：:\n\r\t ]*([^\n\r]{2,120}?)(?=\s*(?:电话号码|Phone|首选的单据语言|Document\s+language|\n|$))/i);
+  if (mAddr) {
+    const candidate = mAddr[1].replace(/\s+/g, " ").trim();
+    if (!/^(设置|Settings|活动|Activity|支付方式|Payment\s+methods)$/i.test(candidate)) {
+      address = candidate;
+    }
+  }
+
+  const maRaw = String(myAccountText || "").replace(/\s+/g, " ");
+  const paymentMethods = [];
+  const cardRe = /((?:Bybit\s+)?(?:Mastercard|Visa|American\s+Express|Amex|Discover|JCB|UnionPay|PayPal|Debit|Credit)(?:\s+[A-Za-z0-9]+)?\s*[•*]{4}\s*\d{4})/gi;
+  let cm;
+  while ((cm = cardRe.exec(maRaw)) !== null) {
+    const val = cm[1].replace(/\s+/g, " ").trim();
+    if (val && !paymentMethods.includes(val)) paymentMethods.push(val);
+  }
+  if (paymentMethods.length === 0) {
+    const fallbackCardRe = /([•]{4}\s*\d{4})/g;
+    while ((cm = fallbackCardRe.exec(maRaw)) !== null) {
+      const val = cm[1].replace(/\s+/g, " ").trim();
+      if (val && !paymentMethods.includes(val)) paymentMethods.push(val);
+    }
+  }
+
+  const subscriptions = [];
+  const subRe = /((?:YouTube\s+Premium|Google\s+One|Google\s+AI\s+(?:Ultra|Pro)|Google\s+Play\s+Pass)[^。]{0,40}?(?:续订日期[：:]\s*[\d年月日/\-]+|Renews[^,。]{0,24})?)(?=\s+(?:管理订阅|Manage\s+subscriptions|订阅|搜索|交易次数|卡券|更多|$))/gi;
+  let sm;
+  while ((sm = subRe.exec(maRaw)) !== null) {
+    const val = sm[1].replace(/\s+/g, " ").trim();
+    if (val && !subscriptions.includes(val)) subscriptions.push(val);
+  }
+
+  const maParsed = parseMyAccountPaymentsPage(
+    myAccountText ? MYACCOUNT_PAYMENTS_URL : "",
+    myAccountText,
+    myAccountHrefs,
+  );
+
+  return {
+    profileId,
+    country,
+    accountType,
+    name,
+    address,
+    paymentMethods,
+    subscriptions,
+    hasSavedPaymentMethods: paymentMethods.length > 0 || maParsed.hasSavedPaymentMethods,
+    hasActiveSubscription: subscriptions.length > 0 || maParsed.hasActiveSubscription,
+  };
+}
+
+/**
+ * 纯函数：解析 payments.google.com/payments/u/0/wipeout 关闭付款资料弹窗的状态。
+ */
+function parseWipeoutDialogState(text, controls = []) {
+  const raw = String(text || "").replace(/\s+/g, " ").trim();
+  const ctrls = Array.isArray(controls) ? controls : [];
+
+  const hasCloseSubmitBtn = ctrls.some((c) => c?.vis !== false && !c?.disabled && CLOSE_PROFILE_BTN_RE.test(String(c?.text || "").trim()));
+  const hasContinueBtn = ctrls.some((c) => c?.vis !== false && !c?.disabled && /^(继续|Continue)$/i.test(String(c?.text || "").trim()));
+  const hasListbox = ctrls.some((c) => c?.vis !== false && (String(c?.role || "").toLowerCase() === "listbox" || String(c?.tag || "").toUpperCase() === "SELECT"));
+
+  const blockedRe = /(无法关闭您的?支付资料|无法关闭您的?付款资料|不能关闭此支付资料|必须先取消.*订阅|存在.*未结余额|您有.*未结余额|can(?:not|'t)\s+close\s+(?:this|your)\s+payments\s+profile|resolve\s+the\s+following\s+issues|must\s+cancel.*subscription|outstanding\s+balance)/i;
+  if (blockedRe.test(raw) && !hasListbox && !hasCloseSubmitBtn && !hasContinueBtn) {
+    return { status: "blocked", reason: raw.slice(0, 260) };
+  }
+  if (hasListbox || hasCloseSubmitBtn || hasContinueBtn || /要关闭此支付资料|您为何要关闭|Why\s+are\s+you\s+closing/i.test(raw)) {
+    return { status: "ready", hasListbox, hasCloseSubmitBtn, hasContinueBtn, reason: "" };
+  }
+  return { status: "loading", reason: "" };
 }
 
 /**
@@ -536,7 +708,294 @@ async function fetchJson(url, timeoutMs = 2000) {
   return res.json();
 }
 
-async function probeAccountProfile({ browser, profileDir, account, bridgeProxyUrl = "", chromePath = "", shardxBinaryPath = "", extraArgs = [] }) {
+async function cdpClickAt(wsUrl, x, y) {
+  await cdpSend(wsUrl, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, 4000);
+  await sleep(60);
+  await cdpSend(wsUrl, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }, 4000);
+  await cdpSend(wsUrl, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }, 4000);
+}
+
+async function cdpTypeAndEnter(wsUrl, x, y, value) {
+  await cdpClickAt(wsUrl, x, y);
+  await sleep(120);
+  await cdpSend(wsUrl, "Input.insertText", { text: String(value || "") }, 4000);
+  await sleep(140);
+  await cdpSend(wsUrl, "Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, 4000);
+  await cdpSend(wsUrl, "Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, 4000);
+}
+
+async function readReauthPageSnapshot(wsUrl) {
+  const res = await cdpSend(wsUrl, "Runtime.evaluate", {
+    expression: `(() => {
+      const vis = (el) => {
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        const st = getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none";
+      };
+      const buttons = Array.from(document.querySelectorAll('button, a, [role="button"], input[type="submit"]'))
+        .filter(vis)
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            tag: el.tagName,
+            text: (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 80),
+            cx: Math.round(r.left + r.width / 2),
+            cy: Math.round(r.top + r.height / 2),
+          };
+        });
+      const inputs = Array.from(document.querySelectorAll("input"))
+        .filter(vis)
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            type: el.type || "",
+            name: el.name || "",
+            id: el.id || "",
+            aria: el.getAttribute("aria-label") || "",
+            cx: Math.round(r.left + r.width / 2),
+            cy: Math.round(r.top + r.height / 2),
+          };
+        });
+      return JSON.stringify({
+        ready: document.readyState,
+        href: location.href,
+        title: document.title,
+        text: (document.body?.innerText || "").replace(/\\s+/g, " ").slice(0, 1200),
+        buttons: buttons.slice(0, 25),
+        inputs,
+      });
+    })()`,
+    returnByValue: true,
+  }, 5000);
+  return JSON.parse(res?.result?.value || "{}");
+}
+
+/**
+ * 通过 CDP 自动完成 Google 付款中心的「验证是您本人」重新验证流程（点按钮 -> 自动填 2FA TOTP / 密码）。
+ * 遇到 signin/rejected、缺凭据或人机验证立即安全退出，绝不循环重试。
+ */
+async function completePaymentsReauth(pageWs, credentials = {}, options = {}) {
+  const maxSteps = Number(options.maxSteps) > 0 ? Number(options.maxSteps) : 28;
+  const doneSteps = new Set();
+
+  for (let step = 0; step < maxSteps; step++) {
+    await sleep(650);
+    let snap = null;
+    try {
+      snap = await readReauthPageSnapshot(pageWs);
+    } catch {
+      continue;
+    }
+
+    const decision = detectPaymentsReauthStep(snap, credentials, doneSteps);
+    if (decision.action === "done_settings") {
+      return { ok: true, status: "settings_reached", href: snap.href, text: snap.text };
+    }
+    if (decision.action === "done_no_profile") {
+      return { ok: true, status: "no_profile", href: snap.href, text: snap.text };
+    }
+    if (decision.action === "rejected" || decision.action === "manual_required" || decision.action === "missing_cred") {
+      return { ok: false, status: decision.action, reason: decision.reason, href: snap.href };
+    }
+
+    if (decision.action === "click_verify" && decision.button) {
+      doneSteps.add(decision.step);
+      await cdpClickAt(pageWs, decision.button.cx, decision.button.cy);
+      await sleep(800);
+      continue;
+    }
+
+    if (decision.action === "fill_totp" && decision.input) {
+      let totp = secretsMod.generateTotp(credentials.totpSecret);
+      if (totp.remaining <= 2) {
+        await sleep((totp.remaining + 1) * 1000);
+        totp = secretsMod.generateTotp(credentials.totpSecret);
+      }
+      doneSteps.add(decision.step);
+      await cdpTypeAndEnter(pageWs, decision.input.cx, decision.input.cy, totp.code);
+      await sleep(1000);
+      continue;
+    }
+
+    if (decision.action === "fill_password" && decision.input) {
+      doneSteps.add(decision.step);
+      await cdpTypeAndEnter(pageWs, decision.input.cx, decision.input.cy, credentials.password);
+      await sleep(1000);
+      continue;
+    }
+  }
+
+  return { ok: false, status: "timeout", reason: "付款中心重新验证等待超时，请打开窗口手动检查。" };
+}
+
+async function launchOffscreenProbeSession({ browser, profileDir, account, bridgeProxyUrl = "", chromePath = "", shardxBinaryPath = "", extraArgs = [], startUrl = TERMS_URL, windowHeight = 900 }) {
+  const { engine, exe } = resolveProbeBinary({ browser, account, chromePath, shardxBinaryPath });
+  if (!fs.existsSync(profileDir)) {
+    throw new Error("该账号尚未登录过独立浏览器，请先打开或授权登录一次后再操作。");
+  }
+  if (browser.isProfileRunning(profileDir)) {
+    throw new Error("该账号的浏览器窗口正在运行，请先点「关闭」后再执行后台操作。");
+  }
+
+  const port = await allocateFreePort();
+  const fpCandidates = engine === "shardx"
+    ? [path.join(profileDir, "fingerprint.json"), path.join(profileDir, "shardx-fingerprint.json")]
+    : [];
+  const fpFile = fpCandidates.find((p) => fs.existsSync(p)) || "";
+  const args = [
+    ...(engine === "shardx"
+      ? [
+          ...(fpFile ? [`--fingerprint-profile=${fpFile}`] : []),
+          "--window-position=-2400,-2400",
+          `--window-size=1280,${windowHeight}`,
+          "--disable-features=CalculateNativeWinOcclusion",
+        ]
+      : ["--headless=new", "--disable-gpu", `--window-size=1280,${windowHeight}`]),
+    `--user-data-dir=${profileDir}`,
+    "--profile-directory=Default",
+    "--no-first-run",
+    ...(engine === "chrome" ? ["--disable-default-apps"] : []),
+    `--remote-debugging-port=${port}`,
+  ];
+  const mode = account?.networkMode || "system";
+  if (mode === "direct") {
+    args.push("--no-proxy-server");
+  } else if (mode === "proxy" && bridgeProxyUrl) {
+    args.push(`--proxy-server=${bridgeProxyUrl}`);
+    args.push("--proxy-bypass-list=localhost;127.0.0.1;[::1]");
+  }
+  if (Array.isArray(extraArgs)) {
+    for (const flag of extraArgs) {
+      if (typeof flag === "string" && flag.trim()) args.push(flag.trim());
+    }
+  }
+  args.push(startUrl);
+
+  const child = spawn(exe, args, {
+    stdio: "ignore",
+    windowsHide: engine !== "shardx",
+  });
+
+  let browserWs = "";
+  try {
+    const deadline = Date.now() + 16000;
+    while (Date.now() < deadline) {
+      try {
+        const ver = await fetchJson(`http://127.0.0.1:${port}/json/version`, 1200);
+        if (ver?.webSocketDebuggerUrl) {
+          browserWs = ver.webSocketDebuggerUrl;
+          break;
+        }
+      } catch { /* retry */ }
+      await sleep(200);
+    }
+    if (!browserWs) throw new Error("后台浏览器启动超时。");
+
+    let pageWs = "";
+    let initialPageUrl = "";
+    const hostHint = (() => {
+      try { return new URL(startUrl).hostname; } catch { return ""; }
+    })();
+    for (let i = 0; i < 20; i++) {
+      try {
+        const list = await fetchJson(`http://127.0.0.1:${port}/json`, 1500);
+        const page = (hostHint ? list.find((t) => t.type === "page" && t.webSocketDebuggerUrl && String(t.url || "").includes(hostHint)) : null)
+          || list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+        if (page) {
+          pageWs = page.webSocketDebuggerUrl;
+          initialPageUrl = String(page.url || "");
+          break;
+        }
+      } catch { /* retry */ }
+      await sleep(200);
+    }
+    if (!pageWs) throw new Error("未获取到后台探测标签页。");
+
+    if (hostHint && !initialPageUrl.includes(hostHint)) {
+      try { await cdpSend(pageWs, "Page.navigate", { url: startUrl }, 5000); } catch { /* ignore */ }
+    }
+
+    return {
+      port,
+      engine,
+      child,
+      browserWs,
+      pageWs,
+      async close() {
+        if (browserWs) {
+          try { await cdpSend(browserWs, "Browser.close", {}, 2000); } catch { /* ignore */ }
+        }
+        await sleep(300);
+        try { if (!child.killed) child.kill(); } catch { /* ignore */ }
+      },
+    };
+  } catch (err) {
+    if (browserWs) {
+      try { await cdpSend(browserWs, "Browser.close", {}, 2000); } catch { /* ignore */ }
+    }
+    await sleep(200);
+    try { if (!child.killed) child.kill(); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
+async function readSettingsAndIframes(pageWs) {
+  const res = await cdpSend(pageWs, "Runtime.evaluate", {
+    expression: `(() => {
+      const topText = document.body ? document.body.innerText : "";
+      const iframeTexts = [];
+      for (const f of Array.from(document.querySelectorAll("iframe"))) {
+        if (!/embedded_settings/i.test(f.src || "")) continue;
+        try {
+          if (f.contentDocument && f.contentDocument.body) {
+            iframeTexts.push(f.contentDocument.body.innerText || "");
+          }
+        } catch {}
+      }
+      return JSON.stringify({
+        ready: document.readyState === "complete",
+        href: location.href,
+        topText,
+        iframeTexts,
+      });
+    })()`,
+    returnByValue: true,
+  }, 5000);
+  return JSON.parse(res?.result?.value || "{}");
+}
+
+async function readMyAccountPaymentsSummary(pageWs) {
+  await cdpSend(pageWs, "Page.navigate", { url: MYACCOUNT_PAYMENTS_URL });
+  let last = { href: "", txt: "", hrefs: [] };
+  for (let j = 0; j < 18; j++) {
+    await sleep(350);
+    try {
+      const res = await cdpSend(pageWs, "Runtime.evaluate", {
+        expression: `(() => JSON.stringify({
+          ready: document.readyState === "complete",
+          href: location.href,
+          txt: document.body ? document.body.innerText : "",
+          hrefs: Array.from(document.querySelectorAll("a[href]")).map((a) => a.href || "")
+        }))()`,
+        returnByValue: true,
+      }, 4000);
+      const mp = JSON.parse(res?.result?.value || "{}");
+      if (!mp || !mp.href) continue;
+      last = mp;
+      if (/accounts\.google\.com/i.test(mp.href)) break;
+      if (/myaccount\.google\.com\/payments-and-subscriptions/i.test(mp.href) && (mp.ready || j >= 10)) {
+        const parsed = parseMyAccountPaymentsPage(mp.href, mp.txt, mp.hrefs);
+        if (parsed.hasSavedPaymentMethods || parsed.hasSetupPrompt || (mp.ready && j >= 5)) break;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return last;
+}
+
+async function probeAccountProfile({ browser, profileDir, account, bridgeProxyUrl = "", chromePath = "", shardxBinaryPath = "", extraArgs = [], credentials = null }) {
   const { engine, exe } = resolveProbeBinary({ browser, account, chromePath, shardxBinaryPath });
   if (!fs.existsSync(profileDir)) {
     throw new Error("该账号尚未登录过独立浏览器，请先打开或授权登录一次后再读取关联地区。");
@@ -766,6 +1225,26 @@ async function probeAccountProfile({ browser, profileDir, account, bridgeProxyUr
           reauthPrompted: reauthStable,
           myAccount,
         });
+
+        // 兜底：仅当 myaccount 交叉核验仍无法确认（reauth_ambiguous / reauth_unverified）
+        // 且账号库内保存有 2FA 或密码时，才尝试自动过一次「验证是您本人」拿终审结果；遇 rejected 立即停手不重试。
+        if (
+          (paymentData.reason === "reauth_ambiguous" || paymentData.reason === "reauth_unverified")
+          && credentials
+          && (String(credentials.totpSecret || "").trim() || String(credentials.password || ""))
+        ) {
+          try {
+            await cdpSend(pageWs, "Page.navigate", { url: PAYMENTS_SETTINGS_URL });
+            const reauthRes = await completePaymentsReauth(pageWs, credentials, { maxSteps: 22 });
+            if (reauthRes.ok && reauthRes.status === "settings_reached") {
+              paymentData = { signedIn: true, paymentProfileStatus: "has_profile", reason: "reauth_verified_settings" };
+            } else if (reauthRes.ok && reauthRes.status === "no_profile") {
+              paymentData = { signedIn: true, paymentProfileStatus: "no_profile", reason: "reauth_verified_signup" };
+            } else if (reauthRes.status === "rejected") {
+              paymentData = { signedIn: true, paymentProfileStatus: "unknown", reason: "reauth_rejected" };
+            }
+          } catch { /* non-fatal */ }
+        }
       } catch { /* non-fatal */ }
     }
 
@@ -1252,6 +1731,535 @@ async function autoFillAccountBirthday({
   }
 }
 
+/**
+ * 一键后台读取 Google 付款资料完整详情（付款资料 ID / 国家地区 / 姓名地址 / 已绑卡 / 活跃订阅）。
+ * 遇 /gp/w/home/reauthprompt 时自动调用 2FA TOTP / 密码重验进入设置页；若重验被拒则自动回落至 myaccount 钱包页补读卡与订阅摘要。
+ */
+async function probePaymentProfileDetails({ browser, profileDir, account, bridgeProxyUrl = "", chromePath = "", shardxBinaryPath = "", extraArgs = [], credentials = {} }) {
+  const sess = await launchOffscreenProbeSession({
+    browser,
+    profileDir,
+    account,
+    bridgeProxyUrl,
+    chromePath,
+    shardxBinaryPath,
+    extraArgs,
+    startUrl: PAYMENTS_SETTINGS_URL,
+  });
+
+  try {
+    let reauthStatus = "not_needed";
+    let reauthReason = "";
+    let landed = "unknown";
+    let settingsSnap = { topText: "", iframeTexts: [] };
+
+    for (let i = 0; i < 24; i++) {
+      await sleep(450);
+      let snap = null;
+      try {
+        snap = await readSettingsAndIframes(sess.pageWs);
+      } catch {
+        continue;
+      }
+      if (!snap.href || !/payments\.google\.com|accounts\.google\.com/i.test(snap.href)) continue;
+
+      if (/accounts\.google\.com/i.test(snap.href) && !/reauth/i.test(snap.href)) {
+        return {
+          signedIn: false,
+          paymentProfileStatus: "unknown",
+          reauthStatus: "not_signed_in",
+          reauthReason: "该账号浏览器 Profile 尚未登录 Google。",
+          profileId: "",
+          country: "",
+          accountType: "",
+          name: "",
+          address: "",
+          paymentMethods: [],
+          subscriptions: [],
+        };
+      }
+
+      if (/payments\.google\.com\/.*\/signup\b/i.test(snap.href)) {
+        return {
+          signedIn: true,
+          paymentProfileStatus: "no_profile",
+          reauthStatus: "not_needed",
+          reauthReason: "",
+          profileId: "",
+          country: "",
+          accountType: "",
+          name: "",
+          address: "",
+          paymentMethods: [],
+          subscriptions: [],
+        };
+      }
+
+      if (isPaymentReauthPrompt(snap.href, snap.topText)) {
+        const reauthRes = await completePaymentsReauth(sess.pageWs, credentials, { maxSteps: 28 });
+        if (reauthRes.ok && reauthRes.status === "no_profile") {
+          return {
+            signedIn: true,
+            paymentProfileStatus: "no_profile",
+            reauthStatus: "passed",
+            reauthReason: "",
+            profileId: "",
+            country: "",
+            accountType: "",
+            name: "",
+            address: "",
+            paymentMethods: [],
+            subscriptions: [],
+          };
+        }
+        if (reauthRes.ok && reauthRes.status === "settings_reached") {
+          reauthStatus = "passed";
+          landed = "settings";
+          break;
+        }
+        reauthStatus = reauthRes.status || "failed";
+        reauthReason = reauthRes.reason || "重验未通过";
+        landed = "reauth_failed";
+        break;
+      }
+
+      if (/payments\.google\.com\/.*\/settings\b/i.test(snap.href) && snap.ready && snap.topText.length > 80) {
+        landed = "settings";
+        settingsSnap = snap;
+        break;
+      }
+    }
+
+    // 若已进入设置页，等待同源 embedded_settings iframe 渲染完拿到 ID / 国家 / 姓名地址
+    if (landed === "settings") {
+      for (let w = 0; w < 14; w++) {
+        await sleep(450);
+        try {
+          settingsSnap = await readSettingsAndIframes(sess.pageWs);
+          const hasProfileIframe = (settingsSnap.iframeTexts || []).some((t) => /支付资料\s*ID|Payments\s+profile\s+ID|\d{4}-\d{4}-\d{4}/i.test(t));
+          if (settingsSnap.ready && hasProfileIframe) break;
+        } catch { /* retry */ }
+      }
+    }
+
+    // 顺手读取免重验的 myaccount 钱包与订阅页，补齐银行卡尾号和活跃订阅摘要
+    let maSnap = { href: "", txt: "", hrefs: [] };
+    try {
+      maSnap = await readMyAccountPaymentsSummary(sess.pageWs);
+    } catch { /* non-fatal */ }
+
+    const parsedDetails = parsePaymentProfileDetails({
+      topText: settingsSnap.topText,
+      iframeTexts: settingsSnap.iframeTexts,
+      myAccountText: maSnap.txt,
+      myAccountHrefs: maSnap.hrefs,
+    });
+
+    const maParsed = parseMyAccountPaymentsPage(maSnap.href, maSnap.txt, maSnap.hrefs);
+    let paymentProfileStatus = "unknown";
+    if (landed === "settings" || parsedDetails.profileId || parsedDetails.hasSavedPaymentMethods) {
+      paymentProfileStatus = "has_profile";
+    } else if (landed === "reauth_failed" && maParsed.signedIn && !maParsed.hasSetupPrompt) {
+      paymentProfileStatus = "has_profile";
+    }
+
+    return {
+      signedIn: maParsed.signedIn !== false,
+      paymentProfileStatus,
+      reauthStatus,
+      reauthReason,
+      profileId: parsedDetails.profileId,
+      country: parsedDetails.country,
+      accountType: parsedDetails.accountType,
+      name: parsedDetails.name,
+      address: parsedDetails.address,
+      paymentMethods: parsedDetails.paymentMethods,
+      subscriptions: parsedDetails.subscriptions,
+    };
+  } finally {
+    await sess.close();
+  }
+}
+
+/**
+ * 自动关闭单个账号的 Google Payments 付款资料：
+ * 1) 打开付款设置页，如遇 /reauthprompt 自动用 2FA/密码重验进入设置页；
+ * 2) 若已在 /signup 则直接返回 already_no_profile；
+ * 3) 点击底部「关闭支付资料」，若弹出独立密码/TOTP 重验新窗口则自动填入并提交；
+ * 4) 等待 payments.google.com/payments/u/0/wipeout 同源弹窗加载，检测是否存在活跃订阅/余额阻塞；
+ * 5) 自动选择关闭原因并点击最终「关闭支付资料」按钮，最后二次访问 settings 确认跳转 /signup 生效。
+ */
+async function closePaymentProfile({ browser, profileDir, account, bridgeProxyUrl = "", chromePath = "", shardxBinaryPath = "", extraArgs = [], credentials = {} }) {
+  const sess = await launchOffscreenProbeSession({
+    browser,
+    profileDir,
+    account,
+    bridgeProxyUrl,
+    chromePath,
+    shardxBinaryPath,
+    extraArgs,
+    startUrl: PAYMENTS_SETTINGS_URL,
+  });
+
+  try {
+    let settingsReady = false;
+    let profileMeta = { profileId: "", country: "" };
+
+    for (let i = 0; i < 24; i++) {
+      await sleep(450);
+      let snap = null;
+      try {
+        snap = await readSettingsAndIframes(sess.pageWs);
+      } catch {
+        continue;
+      }
+      if (!snap.href || !/payments\.google\.com|accounts\.google\.com/i.test(snap.href)) continue;
+
+      if (/accounts\.google\.com/i.test(snap.href) && !/reauth/i.test(snap.href)) {
+        return { ok: false, status: "not_signed_in", message: "该账号独立浏览器尚未登录 Google，无法关闭付款资料。" };
+      }
+      if (/payments\.google\.com\/.*\/signup\b/i.test(snap.href)) {
+        return { ok: true, status: "already_no_profile", profileId: "", country: "", message: "该账号当前已无付款资料。" };
+      }
+      if (isPaymentReauthPrompt(snap.href, snap.topText)) {
+        const reauthRes = await completePaymentsReauth(sess.pageWs, credentials, { maxSteps: 28 });
+        if (reauthRes.ok && reauthRes.status === "no_profile") {
+          return { ok: true, status: "already_no_profile", profileId: "", country: "", message: "该账号当前已无付款资料。" };
+        }
+        if (!reauthRes.ok) {
+          return { ok: false, status: reauthRes.status || "reauth_failed", message: reauthRes.reason || "付款中心重新验证失败，无法继续关闭。" };
+        }
+        settingsReady = true;
+        break;
+      }
+      if (/payments\.google\.com\/.*\/settings\b/i.test(snap.href) && snap.ready && snap.topText.length > 80) {
+        settingsReady = true;
+        break;
+      }
+    }
+
+    if (!settingsReady) {
+      return { ok: false, status: "settings_timeout", message: "等待 Google 付款设置页加载超时。" };
+    }
+
+    // 等待同源 embedded_settings iframe 稳定，拿到付款资料 ID 与国家并稳定底部按钮坐标
+    for (let w = 0; w < 14; w++) {
+      await sleep(450);
+      try {
+        const snap = await readSettingsAndIframes(sess.pageWs);
+        const det = parsePaymentProfileDetails({ topText: snap.topText, iframeTexts: snap.iframeTexts });
+        if (det.profileId) profileMeta = { profileId: det.profileId, country: det.country };
+        if (snap.ready && det.profileId) break;
+      } catch { /* retry */ }
+    }
+
+    // 滚动到「关闭支付资料」链接并用真实鼠标点击
+    await cdpSend(sess.pageWs, "Runtime.evaluate", {
+      expression: `(() => {
+        const el = Array.from(document.querySelectorAll('a, button, [role="button"]'))
+          .find((x) => /^(关闭支付资料|关闭付款资料|Close\\s+payments\\s+profile)$/i.test((x.innerText || "").trim()));
+        if (el) el.scrollIntoView({ block: "center" });
+      })()`,
+      returnByValue: true,
+    }, 4000);
+    await sleep(500);
+
+    const closeBtnRes = await cdpSend(sess.pageWs, "Runtime.evaluate", {
+      expression: `(() => {
+        const el = Array.from(document.querySelectorAll('a, button, [role="button"]'))
+          .find((x) => /^(关闭支付资料|关闭付款资料|Close\\s+payments\\s+profile)$/i.test((x.innerText || "").trim()));
+        if (!el) return JSON.stringify({ found: false });
+        const r = el.getBoundingClientRect();
+        return JSON.stringify({ found: true, cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) });
+      })()`,
+      returnByValue: true,
+    }, 4000);
+    const closeBtn = JSON.parse(closeBtnRes?.result?.value || "{}");
+    if (!closeBtn.found) {
+      return { ok: false, status: "no_close_button", ...profileMeta, message: "未在设置页找到「关闭支付资料」按钮（可能不是主要管理员或页面结构变更）。" };
+    }
+    await cdpClickAt(sess.pageWs, closeBtn.cx, closeBtn.cy);
+
+    // 轮询处理：1) 若弹出独立身份确认子窗口（密码/TOTP），自动完成验证；2) 等待 wipeout 关闭弹窗就绪
+    const popupDoneSteps = new Set();
+    let wipeoutReady = false;
+    for (let step = 0; step < 36; step++) {
+      await sleep(650);
+
+      // 优先检查是否有 accounts.google.com 弹窗需要输入密码或 TOTP
+      let targets = [];
+      try {
+        targets = await fetchJson(`http://127.0.0.1:${sess.port}/json`, 2000);
+      } catch { /* ignore */ }
+      const authPopup = targets.find((t) =>
+        t.type === "page"
+        && t.webSocketDebuggerUrl
+        && t.webSocketDebuggerUrl !== sess.pageWs
+        && /accounts\.google\.com/i.test(String(t.url || "")),
+      );
+      if (authPopup) {
+        try {
+          const psnap = await readReauthPageSnapshot(authPopup.webSocketDebuggerUrl);
+          const dec = detectPaymentsReauthStep(psnap, credentials, popupDoneSteps);
+          if (dec.action === "rejected" || dec.action === "manual_required" || dec.action === "missing_cred") {
+            return { ok: false, status: dec.action, ...profileMeta, message: dec.reason };
+          }
+          if (dec.action === "fill_password" && dec.input) {
+            popupDoneSteps.add(dec.step);
+            await cdpTypeAndEnter(authPopup.webSocketDebuggerUrl, dec.input.cx, dec.input.cy, credentials.password);
+            await sleep(1200);
+            continue;
+          }
+          if (dec.action === "fill_totp" && dec.input) {
+            let totp = secretsMod.generateTotp(credentials.totpSecret);
+            if (totp.remaining <= 2) {
+              await sleep((totp.remaining + 1) * 1000);
+              totp = secretsMod.generateTotp(credentials.totpSecret);
+            }
+            popupDoneSteps.add(dec.step);
+            await cdpTypeAndEnter(authPopup.webSocketDebuggerUrl, dec.input.cx, dec.input.cy, totp.code);
+            await sleep(1200);
+            continue;
+          }
+        } catch {
+          // 弹窗在提交成功后会自动销毁，忽略瞬时 ws 错误
+        }
+        continue;
+      }
+
+      // 检查主页面是否已直接跳回 /signup
+      let wState = null;
+      try {
+        const wRes = await cdpSend(sess.pageWs, "Runtime.evaluate", {
+          expression: `(() => {
+            if (/\\/signup\\b/i.test(location.href)) return JSON.stringify({ alreadySignup: true });
+            const f = Array.from(document.querySelectorAll("iframe")).find((el) => /wipeout/i.test(el.src || ""));
+            if (!f || !f.contentDocument || !f.contentDocument.body) return JSON.stringify({ found: false });
+            const doc = f.contentDocument;
+            const txt = (doc.body.innerText || "").replace(/\\s+/g, " ").trim();
+            const vis = (el) => {
+              const r = el.getBoundingClientRect();
+              const st = doc.defaultView ? doc.defaultView.getComputedStyle(el) : { visibility: "visible", display: "block" };
+              return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none";
+            };
+            const controls = Array.from(doc.querySelectorAll('button, a, [role="button"], select, [role="listbox"], [role="combobox"], [role="radio"], [role="option"], input, textarea'))
+              .map((el) => ({
+                tag: el.tagName,
+                role: el.getAttribute("role") || "",
+                type: el.type || "",
+                vis: vis(el),
+                disabled: Boolean(el.disabled || el.getAttribute("aria-disabled") === "true"),
+                text: (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 100),
+              }));
+            return JSON.stringify({ found: true, txt: txt.slice(0, 2400), controls });
+          })()`,
+          returnByValue: true,
+        }, 4000);
+        wState = JSON.parse(wRes?.result?.value || "{}");
+      } catch {
+        continue;
+      }
+
+      if (wState?.alreadySignup) {
+        return { ok: true, status: "closed", ...profileMeta, message: "已成功关闭 Google 付款资料。" };
+      }
+      if (!wState?.found) continue;
+
+      const parsed = parseWipeoutDialogState(wState.txt, wState.controls);
+      if (parsed.status === "blocked") {
+        return {
+          ok: false,
+          status: "blocked",
+          ...profileMeta,
+          message: `Google 阻止关闭付款资料（请先取消活跃订阅或结清余额）：${parsed.reason}`,
+        };
+      }
+      if (parsed.status === "ready") {
+        wipeoutReady = true;
+        break;
+      }
+    }
+
+    if (!wipeoutReady) {
+      return { ok: false, status: "wipeout_timeout", ...profileMeta, message: "点击「关闭支付资料」后未弹出关闭确认表单（可能需要手动完成身份验证）。" };
+    }
+
+    // 在 wipeout 同源 iframe 内：1) 展开原因下拉并选中合理项；2) 点击最终「关闭支付资料 / 继续」按钮
+    const listboxPosRes = await cdpSend(sess.pageWs, "Runtime.evaluate", {
+      expression: `(() => {
+        const f = Array.from(document.querySelectorAll("iframe")).find((el) => /wipeout/i.test(el.src || ""));
+        if (!f || !f.contentDocument) return JSON.stringify({ found: false });
+        const fr = f.getBoundingClientRect();
+        const doc = f.contentDocument;
+        const lb = Array.from(doc.querySelectorAll('[role="listbox"], select')).find((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        });
+        if (!lb) return JSON.stringify({ found: false });
+        lb.scrollIntoView({ block: "center" });
+        const r = lb.getBoundingClientRect();
+        return JSON.stringify({
+          found: true,
+          tag: lb.tagName,
+          cx: Math.round(fr.left + r.left + r.width / 2),
+          cy: Math.round(fr.top + r.top + r.height / 2),
+        });
+      })()`,
+      returnByValue: true,
+    }, 4000);
+    const lbPos = JSON.parse(listboxPosRes?.result?.value || "{}");
+
+    if (lbPos.found) {
+      if (lbPos.tag === "SELECT") {
+        await cdpSend(sess.pageWs, "Runtime.evaluate", {
+          expression: `(() => {
+            const f = Array.from(document.querySelectorAll("iframe")).find((el) => /wipeout/i.test(el.src || ""));
+            const sel = f?.contentDocument?.querySelector("select");
+            if (!sel || sel.options.length < 2) return;
+            let idx = Array.from(sel.options).findIndex((o) => /不想提供原因|不再需要|don't want to give|don't need/i.test(o.text || ""));
+            if (idx < 1) idx = sel.options.length - 1;
+            sel.selectedIndex = idx;
+            sel.dispatchEvent(new Event("change", { bubbles: true }));
+          })()`,
+          returnByValue: true,
+        }, 4000);
+      } else {
+        await cdpClickAt(sess.pageWs, lbPos.cx, lbPos.cy);
+        await sleep(500);
+        const optPosRes = await cdpSend(sess.pageWs, "Runtime.evaluate", {
+          expression: `(() => {
+            const f = Array.from(document.querySelectorAll("iframe")).find((el) => /wipeout/i.test(el.src || ""));
+            if (!f || !f.contentDocument) return JSON.stringify({ found: false });
+            const fr = f.getBoundingClientRect();
+            const doc = f.contentDocument;
+            const opts = Array.from(doc.querySelectorAll('[role="option"], [role="menuitemradio"]'))
+              .map((el) => {
+                const r = el.getBoundingClientRect();
+                return {
+                  el,
+                  text: (el.innerText || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim(),
+                  w: r.width,
+                  h: r.height,
+                  cx: Math.round(fr.left + r.left + r.width / 2),
+                  cy: Math.round(fr.top + r.top + r.height / 2),
+                };
+              })
+              .filter((o) => o.w > 0 && o.h > 0 && o.text.length > 0);
+            if (opts.length === 0) return JSON.stringify({ found: false });
+            const chosen = opts.find((o) => /不想提供原因|我不再需要|不再需要|don(?:'|’)t want to give|don(?:'|’)t need/i.test(o.text))
+              || opts.find((o) => !/请选择|select a reason/i.test(o.text))
+              || opts[opts.length - 1];
+            return JSON.stringify({ found: true, text: chosen.text, cx: chosen.cx, cy: chosen.cy });
+          })()`,
+          returnByValue: true,
+        }, 4000);
+        const optPos = JSON.parse(optPosRes?.result?.value || "{}");
+        if (optPos.found) {
+          await cdpClickAt(sess.pageWs, optPos.cx, optPos.cy);
+          await sleep(450);
+        }
+      }
+
+      // 若所选原因展开了必填原因文本框，自动填入简洁原因
+      const reasonInputRes = await cdpSend(sess.pageWs, "Runtime.evaluate", {
+        expression: `(() => {
+          const f = Array.from(document.querySelectorAll("iframe")).find((el) => /wipeout/i.test(el.src || ""));
+          if (!f || !f.contentDocument) return JSON.stringify({ found: false });
+          const fr = f.getBoundingClientRect();
+          const inp = Array.from(f.contentDocument.querySelectorAll('input[type="text"], textarea')).find((el) => {
+            const r = el.getBoundingClientRect();
+            const st = f.contentDocument.defaultView ? f.contentDocument.defaultView.getComputedStyle(el) : { display: "block", visibility: "visible" };
+            return r.width > 0 && r.height > 0 && st.display !== "none" && st.visibility !== "hidden";
+          });
+          if (!inp) return JSON.stringify({ found: false });
+          const r = inp.getBoundingClientRect();
+          return JSON.stringify({ found: true, cx: Math.round(fr.left + r.left + r.width / 2), cy: Math.round(fr.top + r.top + r.height / 2) });
+        })()`,
+        returnByValue: true,
+      }, 4000);
+      const reasonInput = JSON.parse(reasonInputRes?.result?.value || "{}");
+      if (reasonInput.found) {
+        await cdpClickAt(sess.pageWs, reasonInput.cx, reasonInput.cy);
+        await sleep(120);
+        await cdpSend(sess.pageWs, "Input.insertText", { text: "No longer needed" }, 4000);
+        await sleep(200);
+      }
+    }
+
+    // 最多点击 2 步确认按钮（「继续 / Continue」->「关闭支付资料 / Close payments profile」）
+    for (let clickStep = 0; clickStep < 2; clickStep++) {
+      const submitPosRes = await cdpSend(sess.pageWs, "Runtime.evaluate", {
+        expression: `(() => {
+          const f = Array.from(document.querySelectorAll("iframe")).find((el) => /wipeout/i.test(el.src || ""));
+          if (!f || !f.contentDocument) return JSON.stringify({ found: false });
+          const fr = f.getBoundingClientRect();
+          const doc = f.contentDocument;
+          const btns = Array.from(doc.querySelectorAll('button, [role="button"]'))
+            .map((el) => {
+              const r = el.getBoundingClientRect();
+              const disabled = Boolean(el.disabled || el.getAttribute("aria-disabled") === "true");
+              return {
+                text: (el.innerText || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim(),
+                disabled,
+                w: r.width,
+                h: r.height,
+                cx: Math.round(fr.left + r.left + r.width / 2),
+                cy: Math.round(fr.top + r.top + r.height / 2),
+              };
+            })
+            .filter((b) => b.w > 0 && b.h > 0 && !b.disabled);
+          const target = btns.find((b) => /^(关闭支付资料|关闭付款资料|Close\\s+payments\\s+profile)$/i.test(b.text))
+            || btns.find((b) => /^(继续|Continue)$/i.test(b.text));
+          if (!target) return JSON.stringify({ found: false, avail: btns.map((b) => b.text) });
+          return JSON.stringify({ found: true, text: target.text, cx: target.cx, cy: target.cy });
+        })()`,
+        returnByValue: true,
+      }, 4000);
+      const submitPos = JSON.parse(submitPosRes?.result?.value || "{}");
+      if (!submitPos.found) break;
+      await cdpClickAt(sess.pageWs, submitPos.cx, submitPos.cy);
+      await sleep(1800);
+
+      // 检查是否已经关闭跳转
+      try {
+        const checkHref = await cdpSend(sess.pageWs, "Runtime.evaluate", {
+          expression: "location.href",
+          returnByValue: true,
+        }, 3000);
+        if (/payments\.google\.com\/.*\/signup\b/i.test(String(checkHref?.result?.value || ""))) {
+          return { ok: true, status: "closed", ...profileMeta, message: "已成功关闭 Google 付款资料并验证生效。" };
+        }
+      } catch { /* navigating */ }
+    }
+
+    // 最终二次复核：重新导航到 PAYMENTS_SETTINGS_URL 确认是否真正重定向到 /home/signup
+    await sleep(1500);
+    await cdpSend(sess.pageWs, "Page.navigate", { url: PAYMENTS_SETTINGS_URL });
+    for (let v = 0; v < 14; v++) {
+      await sleep(500);
+      try {
+        const res = await cdpSend(sess.pageWs, "Runtime.evaluate", {
+          expression: `JSON.stringify({ ready: document.readyState === "complete", href: location.href, txt: (document.body?.innerText || "").slice(0, 600) })`,
+          returnByValue: true,
+        }, 4000);
+        const vp = JSON.parse(res?.result?.value || "{}");
+        if (vp.href && /payments\.google\.com\/.*\/signup\b/i.test(vp.href)) {
+          return { ok: true, status: "closed", ...profileMeta, message: "已成功关闭 Google 付款资料并确认转为无付款资料。" };
+        }
+        if (vp.ready && vp.href && /payments\.google\.com\/.*\/settings\b/i.test(vp.href) && v >= 8) {
+          return { ok: false, status: "not_closed", ...profileMeta, message: "已提交关闭操作，但复核仍停留在付款设置页（可能存在未取消订阅或余额限制）。" };
+        }
+      } catch {
+        continue;
+      }
+    }
+
+    return { ok: false, status: "verify_timeout", ...profileMeta, message: "已尝试提交关闭，但复核结果超时，请打开付款资料页确认。" };
+  } finally {
+    await sess.close();
+  }
+}
+
 module.exports = {
   TERMS_URL,
   AGE_VERIFY_URL,
@@ -1268,12 +2276,17 @@ module.exports = {
   isPaymentReauthPrompt,
   parseMyAccountPaymentsPage,
   resolvePaymentProfileDecision,
+  detectPaymentsReauthStep,
+  parsePaymentProfileDetails,
+  parseWipeoutDialogState,
   parseFamilyDetailsPage,
   parseFamilyMemberPage,
   analyzeVerificationHistory,
   scanProfileVerifyBlockers,
   generateAdultBirthday,
   probeAccountProfile,
+  probePaymentProfileDetails,
+  closePaymentProfile,
   probeFamilyGroup,
   autoFillAccountBirthday,
 };

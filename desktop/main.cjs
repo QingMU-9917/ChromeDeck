@@ -1652,12 +1652,21 @@ async function handleOpenAccountUrl(args) {
   if (args?.openFloating && floating) {
     try { floating.openForAccount(account.id, { focus: false }); } catch { /* ignore */ }
   }
-  return { opened: true, url };
+  let autoReauthStarted = false;
+  const isPaymentsTarget = /payments\.google\.com/i.test(url);
+  if (isPaymentsTarget && args?.autoReauthPayments !== false && autofill) {
+    try {
+      const sec = getSecretsVault().get(account.id);
+      if (sec && (sec.password || sec.totpSecret)) {
+        autofill.startAutoFill(account.id);
+        autoReauthStarted = true;
+      }
+    } catch { /* non-fatal */ }
+  }
+  return { opened: true, url, autoReauthStarted };
 }
 
-async function handleProbeProfileInfo(args) {
-  const accountId = String(args?.accountId || "");
-  if (!accountId) throw new Error("缺少账号标识。");
+async function prepareOffscreenProbeContext(accountId) {
   const s = getStore();
   const account = s.get(accountId);
   const profileDir = accountProfileDir(account);
@@ -1683,6 +1692,34 @@ async function handleProbeProfileInfo(args) {
     });
   }
 
+  let credentials = { password: "", totpSecret: "" };
+  try {
+    const sec = getSecretsVault().get(account.id);
+    if (sec) {
+      credentials = {
+        password: String(sec.password || ""),
+        totpSecret: String(sec.totpSecret || ""),
+      };
+    }
+  } catch { /* non-fatal */ }
+
+  return {
+    account,
+    profileDir,
+    bridgeProxyUrl,
+    probeChromePath,
+    probeShardxPath,
+    probeExtraArgs,
+    credentials,
+  };
+}
+
+async function handleProbeProfileInfo(args) {
+  const accountId = String(args?.accountId || "");
+  if (!accountId) throw new Error("缺少账号标识。");
+  const ctx = await prepareOffscreenProbeContext(accountId);
+  const { account, profileDir, bridgeProxyUrl, probeChromePath, probeShardxPath, probeExtraArgs, credentials } = ctx;
+
   const res = await profileProbe.probeAccountProfile({
     browser,
     profileDir,
@@ -1691,6 +1728,7 @@ async function handleProbeProfileInfo(args) {
     chromePath: probeChromePath,
     shardxBinaryPath: probeShardxPath,
     extraArgs: probeExtraArgs,
+    credentials,
   });
 
   if (res.signedIn) {
@@ -1707,6 +1745,60 @@ async function handleProbeProfileInfo(args) {
       if (curTags.includes("缺生日")) patch.tags = curTags.filter((t) => t !== "缺生日");
     }
     syncAccountCheckMetadata(account.id, patch);
+    floating?.pushState();
+  }
+  return { ...res, email: account.email };
+}
+
+async function handleProbePaymentDetails(args) {
+  const accountId = String(args?.accountId || "");
+  if (!accountId) throw new Error("缺少账号标识。");
+  const ctx = await prepareOffscreenProbeContext(accountId);
+  const { account, profileDir, bridgeProxyUrl, probeChromePath, probeShardxPath, probeExtraArgs, credentials } = ctx;
+
+  const res = await profileProbe.probePaymentProfileDetails({
+    browser,
+    profileDir,
+    account,
+    bridgeProxyUrl,
+    chromePath: probeChromePath,
+    shardxBinaryPath: probeShardxPath,
+    extraArgs: probeExtraArgs,
+    credentials,
+  });
+
+  if (res.signedIn && res.paymentProfileStatus && res.paymentProfileStatus !== "unknown") {
+    syncAccountCheckMetadata(account.id, {
+      checkedOn: localDateIso(),
+      paymentProfileStatus: res.paymentProfileStatus,
+    });
+    floating?.pushState();
+  }
+  return { ...res, email: account.email };
+}
+
+async function handleClosePaymentProfile(args) {
+  const accountId = String(args?.accountId || "");
+  if (!accountId) throw new Error("缺少账号标识。");
+  const ctx = await prepareOffscreenProbeContext(accountId);
+  const { account, profileDir, bridgeProxyUrl, probeChromePath, probeShardxPath, probeExtraArgs, credentials } = ctx;
+
+  const res = await profileProbe.closePaymentProfile({
+    browser,
+    profileDir,
+    account,
+    bridgeProxyUrl,
+    chromePath: probeChromePath,
+    shardxBinaryPath: probeShardxPath,
+    extraArgs: probeExtraArgs,
+    credentials,
+  });
+
+  if (res.ok && (res.status === "closed" || res.status === "already_no_profile")) {
+    syncAccountCheckMetadata(account.id, {
+      checkedOn: localDateIso(),
+      paymentProfileStatus: "no_profile",
+    });
     floating?.pushState();
   }
   return { ...res, email: account.email };
@@ -3946,6 +4038,8 @@ const handlers = {
   close_account: handleCloseAccount,
   verify_antigravity: handleVerifyAntigravity,
   probe_profile_info: handleProbeProfileInfo,
+  probe_payment_details: handleProbePaymentDetails,
+  close_payment_profile: handleClosePaymentProfile,
   probe_verify_method: handleProbeVerifyMethod,
   autofill_birthday: handleAutoFillBirthday,
   account_toggle_tag: handleAccountToggleTag,

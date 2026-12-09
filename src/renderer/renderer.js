@@ -156,6 +156,7 @@ const customGroupDialog = byId("custom-group-dialog");
 const batchProbeDialog = byId("batch-probe-dialog");
 const probeVerifyDialog = byId("probe-verify-dialog");
 const batchBirthdayDialog = byId("batch-birthday-dialog");
+const closePaymentDialog = byId("close-payment-dialog");
 const verifyQueueDialog = byId("verify-queue-dialog");
 let customGroupModalState = { mode: "create", oldName: "", accountIds: [] };
 let batchProbeAbort = false;
@@ -1360,10 +1361,14 @@ async function openFloatingFor(accountId) {
 async function openAccountUrl(account, url, label = "网页") {
   if (!account || !url) return;
   try {
-    await invoke("open_account_url", { id: account.id, url, openFloating: state.autoFloating });
+    const res = await invoke("open_account_url", { id: account.id, url, openFloating: state.autoFloating });
     await loadWorkspace();
     setTimeout(() => refreshRunning(), 600);
-    message(`已用 ${account.email} 的独立 Chrome 打开${label}。`);
+    if (res?.autoReauthStarted) {
+      message(`已用 ${account.email} 的独立浏览器打开${label}，并已自动启用重新验证填表（遇「验证是您本人」将自动点选并填入 2FA/密码）。`);
+    } else {
+      message(`已用 ${account.email} 的独立 Chrome 打开${label}。`);
+    }
   } catch (error) {
     message(`打开${label}失败：` + String(error.message || error), true);
   }
@@ -2865,25 +2870,43 @@ async function editAccount(account) {
     }
   }
 
-  // 付款资料状态展示（点击可直达 https://payments.google.com/gp/w/u/0/home/settings）
+  // 付款资料状态展示（点击可直达 https://payments.google.com/gp/w/u/0/home/settings，自动过重验）
   const payRow = byId("detail-payment-row");
   const payBadge = byId("detail-payment-badge");
   const payNote = byId("detail-payment-note");
+  const payInfoBox = byId("detail-payment-info-box");
+  const payDetailsBtn = byId("detail-payment-details-btn");
+  const payCloseBtn = byId("detail-payment-close-btn");
+  if (payInfoBox) {
+    payInfoBox.hidden = true;
+    payInfoBox.replaceChildren();
+  }
+  if (payDetailsBtn) {
+    payDetailsBtn.disabled = false;
+    payDetailsBtn.textContent = "读付款详情";
+  }
+  if (payCloseBtn) {
+    payCloseBtn.disabled = false;
+    payCloseBtn.textContent = "自动关闭资料";
+  }
   if (payRow && payBadge && payNote) {
     payRow.hidden = !account;
     const payStatus = values.paymentProfileStatus || "unknown";
     if (payStatus === "has_profile") {
-      payBadge.textContent = "💳 已有付款资料";
+      payBadge.textContent = "已有付款资料";
       payBadge.className = "chip chip-pay-has";
-      payNote.textContent = "已建立 Google Payments 付款资料，点右侧进入付款资料设置页";
+      payNote.textContent = "已建立 Google Payments 付款资料，可读取详情、自动关闭或直达设置页";
+      if (payCloseBtn) payCloseBtn.hidden = false;
     } else if (payStatus === "no_profile") {
       payBadge.textContent = "无付款资料";
       payBadge.className = "chip chip-pay-none";
       payNote.textContent = "尚未建立付款资料，点右侧可前往 Google Payments 页面";
+      if (payCloseBtn) payCloseBtn.hidden = true;
     } else {
       payBadge.textContent = "未检测";
       payBadge.className = "chip";
-      payNote.textContent = "可在列表点「读资料」后台探测，或直接点右侧打开付款资料页";
+      payNote.textContent = "可点「读付款详情」自动探测详情，或点右侧打开付款资料页";
+      if (payCloseBtn) payCloseBtn.hidden = false;
     }
   }
   byId("maintenance-status").textContent = "";
@@ -4886,6 +4909,145 @@ byId("detail-payment-open-btn")?.addEventListener("click", () => {
   accountDialog.close();
   openAccountUrl(target, PAYMENTS_SETTINGS_URL, "Google 付款资料页");
 });
+
+function renderDetailPaymentInfoBox(res) {
+  const box = byId("detail-payment-info-box");
+  if (!box) return;
+  box.replaceChildren();
+  const addKv = (label, value, full = false) => {
+    const wrap = node("div", "", "detail-payment-kv" + (full ? " full" : ""));
+    wrap.append(node("span", label), node("strong", value || "—"));
+    box.append(wrap);
+  };
+  if (!res || !res.signedIn) {
+    addKv("状态", res?.reauthReason || "该账号独立浏览器尚未登录 Google。", true);
+    box.hidden = false;
+    return;
+  }
+  if (res.paymentProfileStatus === "no_profile") {
+    addKv("检测结果", "无付款资料（已直接重定向至付款中心注册页）", true);
+    box.hidden = false;
+    return;
+  }
+  addKv("付款资料 ID", res.profileId || (res.reauthStatus === "rejected" ? "重验被拒（仅读取钱包摘要）" : "未读取到"));
+  addKv("付款国家 / 地区", res.country || "未读取到");
+  if (res.accountType) addKv("账号类型", res.accountType);
+  if (res.name) addKv("资料姓名", res.name);
+  if (res.address) addKv("账单地址", res.address, true);
+  addKv(
+    "已保存付款方式",
+    Array.isArray(res.paymentMethods) && res.paymentMethods.length > 0
+      ? res.paymentMethods.join(" · ")
+      : "未检测到已保存银行卡",
+    true,
+  );
+  addKv(
+    "订阅摘要",
+    Array.isArray(res.subscriptions) && res.subscriptions.length > 0
+      ? res.subscriptions.join(" · ")
+      : "未检测到付费续订项",
+    true,
+  );
+  if (res.reauthStatus && res.reauthStatus !== "not_needed" && res.reauthStatus !== "passed") {
+    addKv("重验提示", res.reauthReason || res.reauthStatus, true);
+  }
+  box.hidden = false;
+}
+
+byId("detail-payment-details-btn")?.addEventListener("click", async () => {
+  if (!state.editing) return;
+  const target = state.editing;
+  const btn = byId("detail-payment-details-btn");
+  const payNote = byId("detail-payment-note");
+  const payBadge = byId("detail-payment-badge");
+  const payCloseBtn = byId("detail-payment-close-btn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "读取中…";
+  }
+  if (payNote) payNote.textContent = "正在屏外进入付款设置页并自动过重验读取详情…";
+  try {
+    const res = await invoke("probe_payment_details", { accountId: target.id });
+    renderDetailPaymentInfoBox(res);
+    await loadWorkspace();
+    const fresh = state.accounts.find((a) => a.id === target.id);
+    if (fresh && state.editing && state.editing.id === fresh.id) {
+      state.editing = fresh;
+    }
+    if (payBadge && payNote) {
+      if (res.paymentProfileStatus === "has_profile") {
+        payBadge.textContent = "已有付款资料";
+        payBadge.className = "chip chip-pay-has";
+        payNote.textContent = res.profileId
+          ? `已读取详情（ID ${res.profileId}${res.country ? " · " + res.country : ""}）`
+          : "已确认存在付款资料（详见下方摘要）";
+        if (payCloseBtn) payCloseBtn.hidden = false;
+      } else if (res.paymentProfileStatus === "no_profile") {
+        payBadge.textContent = "无付款资料";
+        payBadge.className = "chip chip-pay-none";
+        payNote.textContent = "已确认该账号无付款资料";
+        if (payCloseBtn) payCloseBtn.hidden = true;
+      } else {
+        payNote.textContent = res.reauthReason || "付款资料状态未确认，请打开付款资料页查看";
+      }
+    }
+  } catch (error) {
+    if (payNote) payNote.textContent = "读取付款详情失败：" + String(error.message || error);
+    message(`${target.email} 读取付款详情失败：` + String(error.message || error), true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "读付款详情";
+    }
+  }
+});
+
+byId("detail-payment-close-btn")?.addEventListener("click", async () => {
+  if (!state.editing) return;
+  const target = state.editing;
+  const ok = window.confirm(
+    `确认永久关闭 ${target.email} 的 Google Payments 付款资料吗？\n\n`
+    + "关闭操作不可撤销（如有 Google Play 免费试用将立即失效；若存在活跃订阅或未结余额，Google 会自动阻止关闭）。",
+  );
+  if (!ok) return;
+
+  const btn = byId("detail-payment-close-btn");
+  const payNote = byId("detail-payment-note");
+  const payBadge = byId("detail-payment-badge");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "正在关闭…";
+  }
+  if (payNote) payNote.textContent = "正在屏外自动重验并关闭付款资料（约 15–30 秒）…";
+  try {
+    const res = await invoke("close_payment_profile", { accountId: target.id });
+    await loadWorkspace();
+    const fresh = state.accounts.find((a) => a.id === target.id);
+    if (fresh && state.editing && state.editing.id === fresh.id) {
+      state.editing = fresh;
+    }
+    if (res.ok) {
+      if (payBadge) {
+        payBadge.textContent = "无付款资料";
+        payBadge.className = "chip chip-pay-none";
+      }
+      if (payNote) payNote.textContent = res.message || "已成功关闭 Google 付款资料。";
+      if (btn) btn.hidden = true;
+      message(`✓ ${target.email}：${res.message || "已关闭付款资料"}`);
+    } else {
+      if (payNote) payNote.textContent = res.message || "未能完成关闭";
+      message(`${target.email} 关闭付款资料未完成：${res.message || res.status}`, true);
+    }
+  } catch (error) {
+    if (payNote) payNote.textContent = "关闭失败：" + String(error.message || error);
+    message(`${target.email} 关闭付款资料失败：` + String(error.message || error), true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "自动关闭资料";
+    }
+  }
+});
 byId("open-age-verify-from-detail").addEventListener("click", () => {
   if (!state.editing) return;
   const target = state.editing;
@@ -6134,6 +6296,195 @@ byId("bb-stop")?.addEventListener("click", () => {
   bbFeedback("正在停止：等待当前运行中的账号收尾…");
 });
 
+// ---------------------------------------------------------------- v0.10.1 批量自动关闭 Google 付款资料
+
+let closePaymentRunning = false;
+let closePaymentAbort = false;
+
+function cpFeedback(text, isError = false) {
+  const el = byId("cp-feedback");
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle("rt-error", Boolean(isError));
+}
+
+function appendClosePaymentLog(text, tone = "") {
+  const box = byId("cp-log");
+  if (!box) return;
+  box.hidden = false;
+  box.append(node("div", text, "batch-log-item" + (tone ? " " + tone : "")));
+  box.scrollTop = box.scrollHeight;
+}
+
+function getClosePaymentTargets() {
+  const scope = byId("cp-scope")?.value || "selected_has_profile";
+  if (scope === "all_has_profile") {
+    return state.accounts.filter((a) => a.paymentProfileStatus === "has_profile");
+  }
+  if (scope === "selected_all") {
+    return state.accounts.filter((a) => state.selected.has(a.id));
+  }
+  return state.accounts.filter((a) => state.selected.has(a.id) && a.paymentProfileStatus === "has_profile");
+}
+
+function updateClosePaymentSummaryUI() {
+  const targets = getClosePaymentTargets();
+  const cntEl = byId("cp-target-count");
+  if (cntEl) cntEl.textContent = `${targets.length} 个账号`;
+  const startBtn = byId("cp-start");
+  const confirmed = Boolean(byId("cp-confirm-check")?.checked);
+  if (startBtn && !closePaymentRunning) {
+    startBtn.disabled = targets.length === 0 || !confirmed;
+  }
+  if (!closePaymentRunning) {
+    if (targets.length === 0) {
+      cpFeedback("当前范围内没有可处理的账号，可切换目标范围或先勾选账号。");
+    } else if (!confirmed) {
+      cpFeedback("请先勾选上方不可撤销确认框后再开始。");
+    } else {
+      cpFeedback("");
+    }
+  }
+}
+
+function openClosePaymentDialog(preferredScope = "") {
+  if (!closePaymentDialog) return;
+  const scopeEl = byId("cp-scope");
+  if (!closePaymentRunning) {
+    if (preferredScope && scopeEl) {
+      scopeEl.value = preferredScope;
+    } else if (scopeEl) {
+      const hasSelPay = state.accounts.some((a) => state.selected.has(a.id) && a.paymentProfileStatus === "has_profile");
+      scopeEl.value = hasSelPay ? "selected_has_profile" : "all_has_profile";
+    }
+    const chk = byId("cp-confirm-check");
+    if (chk) chk.checked = false;
+    byId("cp-progress-box").hidden = true;
+    byId("cp-log").hidden = true;
+    byId("cp-log").replaceChildren();
+    byId("cp-stop").hidden = true;
+    byId("cp-cnt-closed").textContent = "0";
+    byId("cp-cnt-none").textContent = "0";
+    byId("cp-cnt-blocked").textContent = "0";
+    byId("cp-cnt-fail").textContent = "0";
+  }
+  updateClosePaymentSummaryUI();
+  if (!closePaymentDialog.open) closePaymentDialog.showModal();
+}
+
+async function runBatchClosePayment() {
+  if (closePaymentRunning) return;
+  const targets = getClosePaymentTargets();
+  if (targets.length === 0 || !byId("cp-confirm-check")?.checked) {
+    updateClosePaymentSummaryUI();
+    return;
+  }
+
+  closePaymentRunning = true;
+  closePaymentAbort = false;
+  bgTaskManager.start("close_payment", {
+    title: "批量关闭付款资料",
+    dialog: closePaymentDialog,
+    bgBtnId: "cp-bg-btn",
+    onStop: () => {
+      closePaymentAbort = true;
+      byId("cp-stop").disabled = true;
+      cpFeedback("正在等待当前账号收尾后停止…");
+    },
+  });
+  bgTaskManager.update("close_payment", { current: 0, total: targets.length, text: `准备开始 (0/${targets.length})…` });
+
+  byId("cp-start").hidden = true;
+  byId("cp-stop").hidden = false;
+  byId("cp-stop").disabled = false;
+  byId("cp-scope").disabled = true;
+  byId("cp-confirm-check").disabled = true;
+  byId("cp-log").replaceChildren();
+  byId("cp-progress-box").hidden = false;
+  byId("cp-progress-fill").style.width = "0%";
+
+  let closedCnt = 0;
+  let noneCnt = 0;
+  let blockedCnt = 0;
+  let failCnt = 0;
+
+  try {
+    for (let i = 0; i < targets.length; i++) {
+      if (closePaymentAbort) {
+        appendClosePaymentLog("⏹ 已按你的要求中止剩余关闭任务。", "warn");
+        break;
+      }
+      const acc = targets[i];
+      const pct = Math.round((i / targets.length) * 100);
+      byId("cp-progress-fill").style.width = `${pct}%`;
+      byId("cp-progress-num").textContent = `${i + 1} / ${targets.length}`;
+      byId("cp-progress-label").textContent = `正在处理：${acc.email}`;
+      cpFeedback(`正在处理 (${i + 1}/${targets.length})：${acc.email}…`);
+      bgTaskManager.update("close_payment", { current: i, total: targets.length, text: `${i + 1}/${targets.length} · ${acc.email}` });
+
+      if (state.running.has(acc.id)) {
+        failCnt += 1;
+        byId("cp-cnt-fail").textContent = String(failCnt);
+        appendClosePaymentLog(`[${i + 1}/${targets.length}] ${acc.email} · 跳过（独立浏览器运行中，请先关闭窗口）`, "warn");
+        continue;
+      }
+
+      try {
+        const res = await invoke("close_payment_profile", { accountId: acc.id });
+        if (res.ok && res.status === "closed") {
+          closedCnt += 1;
+          byId("cp-cnt-closed").textContent = String(closedCnt);
+          const meta = [res.profileId, res.country].filter(Boolean).join(" · ");
+          appendClosePaymentLog(`[${i + 1}/${targets.length}] ${acc.email} · ✓ 已关闭付款资料${meta ? `（${meta}）` : ""}`, "ok");
+        } else if (res.ok && res.status === "already_no_profile") {
+          noneCnt += 1;
+          byId("cp-cnt-none").textContent = String(noneCnt);
+          appendClosePaymentLog(`[${i + 1}/${targets.length}] ${acc.email} · 原本无付款资料，已同步状态`);
+        } else if (res.status === "blocked" || res.status === "rejected" || res.status === "manual_required" || res.status === "missing_cred") {
+          blockedCnt += 1;
+          byId("cp-cnt-blocked").textContent = String(blockedCnt);
+          appendClosePaymentLog(`[${i + 1}/${targets.length}] ${acc.email} · ${res.message || res.status}`, "warn");
+        } else {
+          failCnt += 1;
+          byId("cp-cnt-fail").textContent = String(failCnt);
+          appendClosePaymentLog(`[${i + 1}/${targets.length}] ${acc.email} · 失败：${res.message || res.status}`, "err");
+        }
+      } catch (err) {
+        failCnt += 1;
+        byId("cp-cnt-fail").textContent = String(failCnt);
+        appendClosePaymentLog(`[${i + 1}/${targets.length}] ${acc.email} · 异常：${String(err.message || err)}`, "err");
+      }
+
+      await loadWorkspace();
+    }
+
+    byId("cp-progress-fill").style.width = "100%";
+    const summaryText = `批量关闭付款资料结束：已关闭 ${closedCnt}，本无资料 ${noneCnt}，有订阅/重验受阻 ${blockedCnt}，失败/跳过 ${failCnt}。`;
+    cpFeedback(summaryText);
+    bgTaskManager.finish("close_payment", { summary: summaryText, isError: failCnt > 0 && closedCnt === 0 });
+    message(summaryText);
+  } finally {
+    closePaymentRunning = false;
+    bgTaskManager.finish("close_payment", {});
+    byId("cp-start").hidden = false;
+    byId("cp-stop").hidden = true;
+    byId("cp-scope").disabled = false;
+    byId("cp-confirm-check").disabled = false;
+    updateClosePaymentSummaryUI();
+  }
+}
+
+byId("sel-close-payment")?.addEventListener("click", () => openClosePaymentDialog("selected_has_profile"));
+byId("cp-close")?.addEventListener("click", () => closePaymentDialog.close());
+byId("cp-done")?.addEventListener("click", () => closePaymentDialog.close());
+byId("cp-scope")?.addEventListener("change", updateClosePaymentSummaryUI);
+byId("cp-confirm-check")?.addEventListener("change", updateClosePaymentSummaryUI);
+byId("cp-start")?.addEventListener("click", runBatchClosePayment);
+byId("cp-stop")?.addEventListener("click", () => {
+  closePaymentAbort = true;
+  cpFeedback("正在停止：等待当前账号收尾…");
+});
+
 // ---------------------------------------------------------------- 串行验证队列面板（2 秒状态轮询 · 严禁自动启动）
 
 const VERIFY_QUEUE_POLL_MS = 2000;
@@ -6904,6 +7255,7 @@ function buildCommandPaletteEntries(queryText) {
     { kind: "cmd", title: "批量自动补填生日", sub: "为「缺生日」账号自动填成年日期", keywords: "birthday 生日 补填", run: () => openBatchBirthdayDialog() },
     { kind: "cmd", title: "批量测 RT / 额度", sub: "检测反重力状态与实时额度", keywords: "rt quota 测 额度", run: () => rtPanel.openBatch({ mode: "check" }) },
     { kind: "cmd", title: "批量测地区 / 付款 / 家庭", sub: "屏外读取关联地区、付款资料与家庭组", keywords: "region payment family 地区 付款 家庭", run: () => openBatchProbeDialog() },
+    { kind: "cmd", title: "批量自动关闭付款资料", sub: "自动过 2FA/密码重验并批量关闭 Google 付款资料", keywords: "close payment profile 关闭 付款资料 支付资料", run: () => openClosePaymentDialog() },
     { kind: "cmd", title: "后台自动授权", sub: "屏外自动登录 + 2FA 换取 RT", keywords: "oauth auth 授权 自动", run: () => openAutoOAuthDialog() },
     { kind: "cmd", title: "打开 5sim 接码助手", sub: "配置 5sim API Key / 国家 / 运营商", keywords: "5sim sms 接码", run: () => openFiveSimDialog() },
     { kind: "cmd", title: "代理池管理", sub: "导入、测速与分配独立代理节点", keywords: "proxy 代理 代理池", run: () => openProxyPoolDialog() },

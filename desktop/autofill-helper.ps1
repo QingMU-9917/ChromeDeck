@@ -266,6 +266,34 @@ while ($true) {
       continue
     }
 
+    if ($cmd -eq 'click_button') {
+      if ([CawUiaWin32]::IsIconic($hwnd)) { [void][CawUiaWin32]::ShowWindow($hwnd, 9) }
+      $snap = Get-ChromeEditsAndButtons $hwnd $true
+      $btnIdx = if ($null -ne $req.buttonIndex) { [int]$req.buttonIndex } else { -1 }
+      if ($btnIdx -lt 0 -or $btnIdx -ge $snap.buttons.Count) {
+        Write-Reply @{ id = $reqId; ok = $false; error = "页面上未找到目标按钮。" }
+        continue
+      }
+      $btnEntry = $snap.buttons[$btnIdx]
+      $btnEl = $btnEntry.element
+      $inv = $null
+      $clicked = $false
+      if ($btnEl.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$inv)) {
+        $inv.Invoke()
+        $clicked = $true
+      }
+      Write-Reply @{
+        id = $reqId
+        ok = $true
+        value = @{
+          clicked = $clicked
+          targetName = [string]$btnEntry.meta.name
+          url = $snap.url
+        }
+      }
+      continue
+    }
+
     Write-Reply @{ id = $reqId; ok = $false; error = "未知指令：$cmd" }
   } catch {
     Write-Reply @{ id = $reqId; ok = $false; error = $_.Exception.Message }

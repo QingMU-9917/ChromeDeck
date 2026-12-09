@@ -15,7 +15,7 @@
     <aside class="sidebar" aria-label="浏览账号">
       <div class="brand">
         <img class="brand-logo-img" src="assets/logo.png" alt="" aria-hidden="true">
-        <span><strong>账号工作台 <span class="ver-pill">v0.10</span></strong><small>Chrome · 本地隔离工作区</small></span>
+        <span><strong>账号工作台 <span class="ver-pill">v0.10.1</span></strong><small>Chrome · 本地隔离工作区</small></span>
       </div>
       <div class="mode-switch" role="tablist" aria-label="分类方式切换">
         <button type="button" class="mode-switch-btn is-active" data-cls-mode="sidebar" role="tab" aria-selected="true" title="左侧边栏直接点选分类">左侧分类</button>
@@ -419,6 +419,7 @@
             <button type="button" class="mini-btn" id="sel-batch-settings">统一启动页/网络</button>
             <button type="button" class="mini-btn" id="sel-batch-check">批量测 RT</button>
             <button type="button" class="mini-btn" id="sel-batch-probe">批量测地区/付款/家庭</button>
+            <button type="button" class="mini-btn" id="sel-close-payment">批量关付款资料</button>
             <button type="button" class="mini-btn" id="sel-batch-birthday">批量补填生日</button>
             <button type="button" class="mini-btn" id="sel-batch-export">批量导出 / AGY</button>
             <button type="button" class="mini-btn danger-mini" id="sel-batch-delete">批量删除</button>
@@ -687,8 +688,13 @@
           <span class="detail-age-label">付款资料状态</span>
           <span id="detail-payment-badge" class="chip">未检测</span>
           <span id="detail-payment-note" class="cell-secondary">Google Payments 付款中心</span>
-          <button type="button" class="mini-btn" id="detail-payment-open-btn">打开付款资料页</button>
+          <div class="detail-payment-actions">
+            <button type="button" class="mini-btn" id="detail-payment-details-btn">读付款详情</button>
+            <button type="button" class="mini-btn danger-mini" id="detail-payment-close-btn">自动关闭资料</button>
+            <button type="button" class="mini-btn" id="detail-payment-open-btn">打开付款资料页</button>
+          </div>
         </div>
+        <div id="detail-payment-info-box" class="full detail-payment-info-box" hidden></div>
         <label class="full">备注<textarea name="notes" rows="2"></textarea></label>
 
         <div class="form-section-title full">家庭组归属与组位（1–6 号位，支持自动探测或手动调位）</div>
@@ -1863,6 +1869,72 @@
         <button type="button" class="button danger-outline" id="bb-stop" hidden>停止补填</button>
         <button type="button" class="button" id="bb-done">关闭</button>
         <button type="button" class="button primary" id="bb-start">开始批量补填生日</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 批量自动关闭 Google 付款资料弹窗 -->
+  <dialog id="close-payment-dialog" class="rt-dialog" aria-labelledby="cp-title">
+    <form id="close-payment-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="cp-title">批量自动关闭 Google 付款资料</h2>
+          <p class="view-count">屏外串行进入付款中心设置页，遇「验证是您本人」自动用库内 2FA / 密码过重验并提交关闭；有活跃订阅、未结余额或重验被拒将自动跳过并保留明细。</p>
+        </div>
+        <div class="dialog-head-actions">
+          <button type="button" class="mini-btn bg-min-btn" id="cp-bg-btn" data-bg-task="close_payment" hidden title="收起弹窗继续在后台执行，主界面可正常操作">后台运行</button>
+          <button type="button" id="cp-close" class="icon-button" aria-label="关闭">×</button>
+        </div>
+      </header>
+      <div class="rt-body">
+        <div class="pv-grid-4">
+          <label>目标账号范围
+            <select id="cp-scope">
+              <option value="selected_has_profile" selected>已勾选且标为「已有付款资料」的账号（推荐）</option>
+              <option value="all_has_profile">全部标为「已有付款资料」的账号</option>
+              <option value="selected_all">全部已勾选账号（含未知状态）</option>
+            </select>
+          </label>
+          <div class="batch-stat-box">
+            <span class="rt-key">预计处理</span>
+            <span id="cp-target-count" class="rt-value">0 个账号</span>
+          </div>
+          <div class="batch-stat-box">
+            <span class="rt-key">执行策略</span>
+            <span class="rt-value">串行 1 并发</span>
+          </div>
+          <div class="batch-stat-box">
+            <span class="rt-key">安全保护</span>
+            <span class="rt-value">遇阻即停</span>
+          </div>
+        </div>
+
+        <label class="cp-confirm-row">
+          <input type="checkbox" id="cp-confirm-check">
+          <span>我已确认：关闭 Google Payments 付款资料不可撤销（相关试用订阅会立即失效），仅对上方范围账号执行</span>
+        </label>
+
+        <div class="pv-summary-row" aria-label="关闭付款资料统计">
+          <span class="vq-stat-pill is-done">已关闭 <strong id="cp-cnt-closed">0</strong></span>
+          <span class="vq-stat-pill is-pending">本无资料 <strong id="cp-cnt-none">0</strong></span>
+          <span class="vq-stat-pill is-skipped">有订阅/被拒 <strong id="cp-cnt-blocked">0</strong></span>
+          <span class="vq-stat-pill is-failed">失败 / 跳过 <strong id="cp-cnt-fail">0</strong></span>
+        </div>
+
+        <div id="cp-progress-box" class="batch-progress" hidden>
+          <div class="batch-progress-head">
+            <span id="cp-progress-label">准备开始…</span>
+            <span id="cp-progress-num">0 / 0</span>
+          </div>
+          <div class="totp-bar-track"><div id="cp-progress-fill" class="totp-bar-fill"></div></div>
+        </div>
+        <div id="cp-log" class="batch-log" hidden></div>
+      </div>
+      <footer class="dialog-actions">
+        <p id="cp-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button danger-outline" id="cp-stop" hidden>停止关闭</button>
+        <button type="button" class="button" id="cp-done">关闭</button>
+        <button type="button" class="button danger" id="cp-start">开始批量关闭付款资料</button>
       </footer>
     </form>
   </dialog>

@@ -2084,6 +2084,174 @@ test("phase3-oss: OAuth 默认客户端无硬编码密钥，支持环境变量�
   }
 });
 
+test("v0.10.1 payments: autofill 重验页自动点击、reauth 状态机、付款详情解析与 wipeout 阻塞识别", () => {
+  // 1. UIA autofill: 付款中心 reauthprompt 自动点击「验证是您本人」，遇 signin/rejected 立即暂停
+  const clickAct = autofill.detectPageAction(
+    {
+      found: true,
+      url: "https://payments.google.com/gp/w/home/reauthprompt?hl=zh-CN&rtrp=/home/settings",
+      title: "重新验证提示",
+      edits: [],
+      buttons: [
+        { index: 0, name: "付款中心" },
+        { index: 1, name: "验证是您本人" },
+      ],
+    },
+    { email: "demo@example.test", password: "pw", hasTotp: true },
+    new Set(),
+  );
+  assert.equal(clickAct.action, "click_button");
+  assert.equal(clickAct.step, "payments_reauth");
+  assert.equal(clickAct.buttonIndex, 1);
+
+  const rejectedAct = autofill.detectPageAction(
+    {
+      found: true,
+      url: "https://accounts.google.com/v3/signin/rejected?rrk=110&rhlk=ve",
+      title: "登录 - Google 账号",
+      edits: [],
+      buttons: [],
+    },
+    { email: "demo@example.test", password: "pw", hasTotp: true },
+    new Set(["payments_reauth"]),
+  );
+  assert.equal(rejectedAct.action, "pause_captcha");
+
+  const donePayAct = autofill.detectPageAction(
+    {
+      found: true,
+      url: "https://payments.google.com/gp/w/u/0/home/settings?hl=zh-CN",
+      title: "设置",
+      edits: [],
+      buttons: [],
+    },
+    { email: "demo@example.test", password: "pw", hasTotp: true },
+    new Set(["payments_reauth", "totp"]),
+  );
+  assert.equal(donePayAct.action, "done_logged_in");
+
+  // 2. CDP detectPaymentsReauthStep 状态机
+  const stepClick = profileProbe.detectPaymentsReauthStep(
+    {
+      ready: "complete",
+      href: "https://payments.google.com/gp/w/home/reauthprompt?hl=zh-CN&rtrp=/home/settings",
+      text: "付款中心 需完成验证才能查看付款信息 验证是您本人",
+      buttons: [{ tag: "BUTTON", text: "验证是您本人", cx: 640, cy: 480 }],
+      inputs: [],
+    },
+    { password: "pw", totpSecret: "JBSWY3DPEHPK3PXP" },
+    new Set(),
+  );
+  assert.equal(stepClick.action, "click_verify");
+  assert.equal(stepClick.button.cx, 640);
+
+  const stepTotp = profileProbe.detectPaymentsReauthStep(
+    {
+      ready: "complete",
+      href: "https://accounts.google.com/v3/signin/challenge/totp?hl=zh-CN",
+      text: "验证身份 输入验证码",
+      buttons: [{ tag: "BUTTON", text: "下一步", cx: 800, cy: 420 }],
+      inputs: [{ type: "tel", id: "totpPin", name: "totpPin", aria: "输入验证码", cx: 700, cy: 350 }],
+    },
+    { password: "pw", totpSecret: "JBSWY3DPEHPK3PXP" },
+    new Set(["click_verify"]),
+  );
+  assert.equal(stepTotp.action, "fill_totp");
+
+  const stepPwd = profileProbe.detectPaymentsReauthStep(
+    {
+      ready: "complete",
+      href: "https://accounts.google.com/v3/signin/challenge/pwd?hl=en",
+      text: "To continue, first verify it’s you Enter your password",
+      buttons: [{ tag: "BUTTON", text: "Next", cx: 800, cy: 420 }],
+      inputs: [{ type: "password", id: "", name: "Passwd", aria: "Enter your password", cx: 700, cy: 350 }],
+    },
+    { password: "pw", totpSecret: "" },
+    new Set(),
+  );
+  assert.equal(stepPwd.action, "fill_password");
+
+  const stepMissing = profileProbe.detectPaymentsReauthStep(
+    {
+      ready: "complete",
+      href: "https://accounts.google.com/v3/signin/challenge/totp?hl=zh-CN",
+      text: "输入验证码",
+      buttons: [],
+      inputs: [{ type: "tel", id: "totpPin", name: "totpPin", aria: "", cx: 700, cy: 350 }],
+    },
+    { password: "pw", totpSecret: "" },
+    new Set(),
+  );
+  assert.equal(stepMissing.action, "missing_cred");
+
+  const stepRejected = profileProbe.detectPaymentsReauthStep(
+    {
+      ready: "complete",
+      href: "https://accounts.google.com/v3/signin/rejected?rrk=110",
+      text: "我们无法验证您的身份",
+      buttons: [],
+      inputs: [],
+    },
+    { password: "pw", totpSecret: "JBSWY3DPEHPK3PXP" },
+    new Set(["click_verify"]),
+  );
+  assert.equal(stepRejected.action, "rejected");
+
+  const stepSettings = profileProbe.detectPaymentsReauthStep(
+    {
+      ready: "complete",
+      href: "https://payments.google.com/gp/w/home/settings?hl=zh-CN",
+      text: "付款中心 付款用户 管理付款用户 隐私设置 支付资料状态 关闭支付资料 参见 Google Payments 隐私权声明和 Google Pay/Google Payments 服务条款",
+      buttons: [],
+      inputs: [],
+    },
+    {},
+    new Set(["click_verify", "totp"]),
+  );
+  assert.equal(stepSettings.action, "done_settings");
+
+  // 3. parsePaymentProfileDetails 精准提取同源 embedded_settings iframe 与 myaccount 卡/订阅摘要（不被顶栏「地址\n设置」误匹配）
+  const details = profileProbe.parsePaymentProfileDetails({
+    topText: "付款中心\n活动\n支付方式\n订阅及服务\n地址\n设置\n付款用户",
+    iframeTexts: [
+      "支付资料\n支付资料 ID\n1234-5678-9012\n国家/地区\n美国 (US)\n账号类型\n个人\n美国免税与豁免\n姓名\nJane Doe\n地址\n美国 OR PORTLAND 邮政编码: 97201\n电话号码\n首选的单据语言\n简体中文",
+    ],
+    myAccountText: "钱包和订阅 Google 钱包中的支付方式 Bybit Mastercard •••• 1234 添加付款方式 管理付款方式 1 订阅 YouTube Premium 家庭订阅 续订日期：2026年12月9日 管理订阅",
+    myAccountHrefs: [
+      "https://wallet.google.com/?p=paymentmethods&eid=TEST",
+      "https://myaccount.google.com/paymentmethods?ecc=TEST",
+    ],
+  });
+  assert.equal(details.profileId, "1234-5678-9012");
+  assert.equal(details.country, "美国 (US)");
+  assert.equal(details.accountType, "个人");
+  assert.equal(details.name, "Jane Doe");
+  assert.ok(details.address.includes("97201"));
+  assert.deepEqual(details.paymentMethods, ["Bybit Mastercard •••• 1234"]);
+  assert.equal(details.hasSavedPaymentMethods, true);
+  assert.equal(details.hasActiveSubscription, true);
+
+  // 4. parseWipeoutDialogState 区分 ready / blocked / loading
+  const wReady = profileProbe.parseWipeoutDialogState(
+    "正在关闭您的付款资料 要关闭此支付资料，请选择原因，然后点击关闭支付资料 您为何要关闭自己的支付资料？",
+    [
+      { tag: "DIV", role: "listbox", vis: true, disabled: false, text: "" },
+      { tag: "DIV", role: "button", vis: true, disabled: false, text: "关闭支付资料" },
+    ],
+  );
+  assert.equal(wReady.status, "ready");
+  assert.equal(wReady.hasListbox, true);
+
+  const wBlocked = profileProbe.parseWipeoutDialogState(
+    "无法关闭您的支付资料 您必须先取消所有有效订阅才能关闭此资料。",
+    [{ tag: "DIV", role: "button", vis: true, disabled: false, text: "取消" }],
+  );
+  assert.equal(wBlocked.status, "blocked");
+
+  const wLoading = profileProbe.parseWipeoutDialogState("正在关闭您的付款资料", []);
+  assert.equal(wLoading.status, "loading");
+});
+
 
 
 
