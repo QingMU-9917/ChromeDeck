@@ -16,8 +16,7 @@
     <a href="#-quick-start">Quick Start</a> ·
     <a href="#-why-chromedeck">Why ChromeDeck</a> ·
     <a href="#-screenshots">Screenshots</a> ·
-    <a href="#-architecture--security">Security &amp; Architecture</a> ·
-    <a href="#-roadmap">Roadmap</a>
+    <a href="#-architecture--security">Security &amp; Architecture</a>
   </p>
 </div>
 
@@ -175,32 +174,9 @@ Place your own ShardX Chromium binary at `runtime/shardx-chromium/ShardX-Windows
 
 ---
 
-## 🗺️ Roadmap
+## 🤝 Contributing & License
 
-- [x] UUID-isolated multi-Chrome profiles & per-profile HTTP/SOCKS5 auth proxy bridge
-- [x] Windows DPAPI encrypted vaults (passwords, TOTP, proxy pool, RT, 7-day trash)
-- [x] 8 themes, `Ctrl+K` command palette, system tray, non-blocking background tasks & floating quick-switcher
-- [x] Safe email rename, smart colon/RT co-import & automatic RT ownership verification
-- [x] Automated Windows portable CI & Release builds via GitHub Actions
-- [ ] **In-app English / Chinese UI switcher (i18n)**
-- [ ] **Passphrase-encrypted cross-machine workspace backup & restore (AES-256-GCM)**
-- [ ] **Lightweight GitHub Release update checker**
-- [ ] **Modular feature toggles** (hide OAuth/RT/5sim panels for pure multi-profile users)
-
-Have an idea or want to help build one of these? Join [GitHub Discussions](https://github.com/QingMU-9917/ChromeDeck/discussions) or read [CONTRIBUTING.md](CONTRIBUTING.md)!
-
----
-
-## ⭐ Star History
-
-<a href="https://star-history.com/#QingMU-9917/ChromeDeck&Date">
-  <img src="https://api.star-history.com/svg?repos=QingMU-9917/ChromeDeck&type=Date" alt="Star History Chart" width="680" />
-</a>
-
----
-
-## ⚠️ Disclaimer & License
-
+- **Contributing**: Feedback, bug reports, and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) or join [GitHub Discussions](https://github.com/QingMU-9917/ChromeDeck/discussions).
 - **Disclaimer**: ChromeDeck is built for personal multi-account browser isolation, local workspace organization, and development testing. Users are solely responsible for complying with applicable laws and the Terms of Service of any third-party platforms they access.
 - **License**: Released under the [MIT License](LICENSE).
 - **Credits**: Original Windows Chrome detection and isolated profile launch concepts inspired by [gorkys/chromeProfileManage](https://github.com/gorkys/chromeProfileManage) (MIT). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

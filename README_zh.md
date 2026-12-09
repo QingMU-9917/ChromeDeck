@@ -16,8 +16,7 @@
     <a href="#-快速开始">快速开始</a> ·
     <a href="#-为什么选择-chromedeck">核心对比</a> ·
     <a href="#-界面预览">界面预览</a> ·
-    <a href="#-架构与安全设计">架构与安全</a> ·
-    <a href="#-路线图">路线图</a>
+    <a href="#-架构与安全设计">架构与安全</a>
   </p>
 </div>
 
@@ -180,32 +179,9 @@ npm run package:win  # 打包 Windows 便携目录与 release/ChromeDeck-*.zip
 
 ---
 
-## 🗺️ 路线图
+## 🤝 参与贡献与开源许可
 
-- [x] UUID 硬隔离多 Chrome Profile 与本机 HTTP/SOCKS5 认证代理桥
-- [x] Windows DPAPI 全量加密库（密码 / 2FA / 代理池 / RT / 7 天回收站）
-- [x] 8 套主题、`Ctrl+K` 命令面板、系统托盘、非阻塞后台胶囊与置顶快切浮窗
-- [x] 安全改邮箱、冒号/RT 全格式导入与入库前自动核验 RT 归属
-- [x] GitHub Actions 自动单测与 Windows 便携包自动发版
-- [ ] **应用内中/英文双语界面切换（i18n）**
-- [ ] **自定义口令整库加密迁移包（AES-256-GCM 跨机无损搬家）**
-- [ ] **轻量版本更新提醒（对接 GitHub Releases）**
-- [ ] **功能模块开关**（面向纯多开+代理用户的极简模式）
-
-欢迎在 [GitHub Discussions](https://github.com/QingMU-9917/ChromeDeck/discussions) 提想法，或阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 一起参与共建！
-
----
-
-## ⭐ Star History
-
-<a href="https://star-history.com/#QingMU-9917/ChromeDeck&Date">
-  <img src="https://api.star-history.com/svg?repos=QingMU-9917/ChromeDeck&type=Date" alt="Star History Chart" width="680" />
-</a>
-
----
-
-## ⚠️ 免责声明与开源许可
-
+- **参与贡献**：欢迎在 [GitHub Discussions](https://github.com/QingMU-9917/ChromeDeck/discussions) 交流想法、提交 Issue 或 PR，开发说明见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 - **免责声明**：本项目仅用于个人多账号浏览器环境隔离、本地工作区管理与开发测试学习。请严格遵守当地法律法规及所访问第三方平台的服务条款，使用本项目产生的任何后果由使用者自行承担。
 - **开源协议**：基于 [MIT License](LICENSE) 开源。
 - **致谢**：Windows Chrome 路径探测与独立 Profile 启动思路延续自 [gorkys/chromeProfileManage](https://github.com/gorkys/chromeProfileManage)（MIT）。完整第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
