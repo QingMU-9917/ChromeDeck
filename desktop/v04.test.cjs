@@ -2352,6 +2352,84 @@ test("autofill + auto-oauth: 仅匹配剥离 query 的 URL pathname，绝不被 
   assert.equal(aoUplevelQuery.step, "email");
 });
 
+test("auto-oauth login_only: 后台仅登录浏览器模式（留存 Cookie 不动 RT，防未登录 /intro 与串号误判，兼容补填生日落点）", () => {
+  const autoOAuth = require("./auto-oauth.cjs");
+  const creds = {
+    email: "alice@gmail.com",
+    password: "Secret#Password1",
+    recoveryEmail: "alice.rec@outlook.com",
+    hasTotp: true,
+  };
+  const opts = { mode: "login_only" };
+
+  assert.ok(autoOAuth.GOOGLE_LOGIN_URL.includes("myaccount.google.com"));
+
+  // 1. ServiceLogin 邮箱页 -> 正常填邮箱
+  const sEmail = autoOAuth.classifyGooglePage({
+    url: "https://accounts.google.com/v3/signin/identifier?continue=https%3A%2F%2Fmyaccount.google.com%2F",
+    bodyText: "登录 使用您的 Google 账号",
+    inputs: [{ index: 0, type: "email", id: "identifierId", name: "identifier", ariaLabel: "电子邮件地址或电话号码", visible: true }],
+    buttons: [{ index: 0, id: "identifierNext", text: "下一步" }],
+  }, creds, {}, opts);
+  assert.equal(sEmail.action, "fill_input");
+  assert.equal(sEmail.step, "email");
+
+  // 2. 已登录落点 myaccount.google.com（带 SignOutOptions / 账号头像匹配）-> login_done
+  const sDone = autoOAuth.classifyGooglePage({
+    url: "https://myaccount.google.com/?pli=1",
+    bodyText: "欢迎使用，Alice 管理您的 Google 账号 隐私与个性化",
+    hasSignOutLink: true,
+    signedInEmail: "alice@gmail.com",
+    inputs: [],
+    buttons: [],
+  }, creds, { email: 1, password: 1 }, opts);
+  assert.equal(sDone.action, "login_done");
+  assert.equal(sDone.code, "ok");
+
+  // 3. 未登录的 myaccount.google.com/intro 宣传页 -> 绝不误判为 login_done
+  const sIntro = autoOAuth.classifyGooglePage({
+    url: "https://myaccount.google.com/intro",
+    bodyText: "Google Account Create an account Go to Google Account",
+    hasSignOutLink: false,
+    signedInEmail: "",
+    inputs: [],
+    buttons: [{ index: 0, text: "Go to Google Account" }],
+  }, creds, {}, opts);
+  assert.notEqual(sIntro.action, "login_done");
+
+  // 4. 浏览器已登录其他 Gmail 邮箱 -> 串号保护，返回 manual_required(wrong_signed_in_account)
+  const sWrong = autoOAuth.classifyGooglePage({
+    url: "https://myaccount.google.com/",
+    bodyText: "欢迎使用，Bob 管理您的 Google 账号",
+    hasSignOutLink: true,
+    signedInEmail: "bob@gmail.com",
+    inputs: [],
+    buttons: [],
+  }, creds, {}, opts);
+  assert.equal(sWrong.action, "manual_required");
+  assert.equal(sWrong.code, "wrong_signed_in_account");
+
+  // 5. 登录后跳转到 myaccount.google.com/interstitials/birthday -> 登录态已成，返回 login_done + birthdayInterstitial
+  const sBday = autoOAuth.classifyGooglePage({
+    url: "https://myaccount.google.com/interstitials/birthday",
+    bodyText: "更新您的出生日期以继续",
+    hasSignOutLink: false,
+    inputs: [],
+    buttons: [],
+  }, creds, { email: 1, password: 1 }, opts);
+  assert.equal(sBday.action, "login_done");
+  assert.equal(sBday.birthdayInterstitial, true);
+
+  // 6. login_only 模式下不触发 OAuth consent 自动点击
+  const sNoConsent = autoOAuth.classifyGooglePage({
+    url: "https://accounts.google.com/signin/oauth/v3/consent?authuser=0",
+    bodyText: "选择 Antigravity 可以访问哪些信息",
+    inputs: [],
+    buttons: [{ index: 0, id: "submit_approve_access", text: "继续", isApproveId: true }],
+  }, creds, {}, opts);
+  assert.notEqual(sNoConsent.action, "click_consent");
+});
+
 
 
 

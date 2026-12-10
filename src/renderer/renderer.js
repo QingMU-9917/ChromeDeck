@@ -291,6 +291,9 @@ let familyAssignTargetIds = [];
 
 const autoOAuthState = {
   running: false,
+  mode: "oauth",
+  customAccountIds: [],
+  customLabel: "",
   total: 0,
   completed: 0,
   successCount: 0,
@@ -322,6 +325,21 @@ const rtPanel = window.rtPanel.init({
   getSelectedIds: () => [...state.selected],
   getAutoFloating: () => state.autoFloating,
   getAutoFill: () => state.autoFill,
+  onOpenAutoLogin: (accountIds, label) => openAutoLoginDialog(accountIds, label),
+  getAccountLoginReadiness: (accountIds) => {
+    const idSet = new Set((accountIds || []).map(String));
+    let withPassword = 0;
+    let withoutPassword = 0;
+    let noBrowser = 0;
+    for (const id of idSet) {
+      const acc = state.accounts.find((a) => a.id === id);
+      if (!acc) continue;
+      if (state.secretsMap.get(id)?.hasPassword) withPassword += 1;
+      else withoutPassword += 1;
+      if (!acc.hasBrowserProfile) noBrowser += 1;
+    }
+    return { withPassword, withoutPassword, noBrowser };
+  },
 });
 
 function node(tag, text = "", className = "") {
@@ -3123,8 +3141,16 @@ async function importFile(event) {
       const rtExtra = result.rtSaved > 0 ? `，RT 入库 ${result.rtSaved} 条` : "";
       const badExtra = (result.rtMismatched?.length || 0) + (result.rtInvalid?.length || 0);
       const warnExtra = badExtra > 0 ? `（拦截串号/失效 RT ${badExtra} 条）` : "";
+      const savedRtIds = Array.isArray(result.rtSavedAccountIds) ? result.rtSavedAccountIds.filter(Boolean) : [];
       message(`导入完成。新增 ${result.created} 条，更新 ${result.updated} 条，无变动 ${result.unchanged} 条${rtExtra}${warnExtra}。`, {
         tone: badExtra > 0 ? "warn" : "ok",
+        ...(savedRtIds.length > 0
+          ? {
+              actionLabel: "⚡ 后台自动登录",
+              durationMs: 9000,
+              onAction: () => openAutoLoginDialog(savedRtIds, `刚通过 CSV 导入 RT 的 ${savedRtIds.length} 个账号`),
+            }
+          : {}),
       });
     }
   } catch (error) {
@@ -3540,8 +3566,23 @@ async function runBatchCardsImport() {
     const summaryText = `✓ 已导入 ${res.total} 个账号（新增 ${res.created}，更新 ${res.updated}${rtNote}）${conflictNote}，密码和 2FA 已 DPAPI 加密保管。`;
     byId("cards-result-text").textContent = summaryText;
     renderCardsRtConflicts(res.rtMismatched || [], res.rtInvalid || []);
+    const autoLoginBtn = byId("cards-auto-login-imported");
+    const launchFirstBtn = byId("cards-launch-oauth-first");
+    const withPwdCount = lastImportedAccounts.filter((a) => state.secretsMap.get(a.id)?.hasPassword).length;
+    if (autoLoginBtn) {
+      autoLoginBtn.hidden = withPwdCount === 0;
+      autoLoginBtn.textContent = `⚡ 后台自动登录刚导入账号 (${withPwdCount})`;
+      autoLoginBtn.classList.toggle("primary", res.rtSaved > 0 || withPwdCount > 0);
+    }
+    if (launchFirstBtn) {
+      launchFirstBtn.classList.toggle("primary", !(res.rtSaved > 0 || withPwdCount > 0));
+    }
     byId("cards-result-box").hidden = lastImportedAccounts.length === 0 && (misN + invN) === 0;
-    fb.textContent = (misN + invN) > 0 ? "导入完成，但检测到部分 RT 归属异常，请在上方一键纠偏。" : "导入成功！可直接点击上方按钮拉起独立 Chrome 开始授权。";
+    fb.textContent = (misN + invN) > 0
+      ? "导入完成，但检测到部分 RT 归属异常，请在上方一键纠偏。"
+      : (res.rtSaved > 0 && withPwdCount > 0
+        ? "导入成功！这些自带 RT 的账号可直接点击上方「后台自动登录」静默登录浏览器，无需手动上号。"
+        : "导入成功！可直接点击上方按钮后台自动登录或拉起独立 Chrome 开始授权。");
     fb.classList.toggle("rt-error", (misN + invN) > 0);
     message(summaryText, { tone: (misN + invN) > 0 ? "warn" : "ok" });
   } catch (error) {
@@ -4743,7 +4784,8 @@ byId("select-all-rows").addEventListener("change", (event) => {
   }
   render();
 });
-byId("sel-batch-auto-oauth").addEventListener("click", () => openAutoOAuthDialog("selected_unauth"));
+byId("sel-batch-auto-oauth").addEventListener("click", () => openAutoOAuthDialog("selected_unauth", { mode: "oauth" }));
+byId("sel-batch-auto-login")?.addEventListener("click", () => openAutoLoginDialog(null, "", "selected_all"));
 byId("sel-assign-group")?.addEventListener("click", () => openCustomGroupDialog({ mode: "assign", accountIds: [...state.selected] }));
 byId("sel-assign-family").addEventListener("click", () => openFamilyAssignDialog([...state.selected]));
 byId("sel-assign-proxy").addEventListener("click", openProxyPoolDialog);
@@ -4786,7 +4828,8 @@ byId("empty-action").addEventListener("click", () => {
   else clearFilters();
 });
 byId("add-button").addEventListener("click", () => editAccount(null));
-byId("batch-auto-oauth-button").addEventListener("click", () => openAutoOAuthDialog());
+byId("batch-auto-oauth-button").addEventListener("click", () => openAutoOAuthDialog("", { mode: "oauth" }));
+byId("batch-auto-login-button")?.addEventListener("click", () => openAutoLoginDialog());
 byId("batch-rt-button").addEventListener("click", () => rtPanel.openBatch());
 byId("batch-probe-button")?.addEventListener("click", () => openBatchProbeDialog());
 
@@ -4851,6 +4894,12 @@ byId("cards-file").addEventListener("change", async (event) => {
   }
 });
 byId("cards-import-run").addEventListener("click", runBatchCardsImport);
+byId("cards-auto-login-imported")?.addEventListener("click", () => {
+  const ids = lastImportedAccounts.map((a) => a.id).filter(Boolean);
+  if (ids.length === 0) return;
+  importDialog.close();
+  openAutoLoginDialog(ids, `刚导入的 ${ids.length} 个账号`);
+});
 byId("cards-launch-oauth-first").addEventListener("click", () => {
   const first = lastImportedAccounts[0];
   if (!first) return;
@@ -5471,36 +5520,138 @@ function aoFeedback(text, isError = false) {
   el.classList.toggle("rt-error", Boolean(isError));
 }
 
-function getAutoOAuthTargets(scope) {
-  const s = scope || byId("ao-scope")?.value || "unauth_all";
-  let list = [];
-  if (s === "selected_all") {
-    list = state.accounts.filter((a) => state.selected.has(a.id));
-  } else if (s === "selected_unauth") {
-    list = state.accounts.filter((a) => state.selected.has(a.id) && !rtPanel.hasToken(a.id));
-  } else if (s === "unauth_filtered") {
-    list = filteredAccounts().filter((a) => !rtPanel.hasToken(a.id));
-  } else {
-    list = state.accounts.filter((a) => !rtPanel.hasToken(a.id));
+const GOOGLE_MANUAL_LOGIN_URL = "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmyaccount.google.com%2F";
+
+function getAutoOAuthRawScopeList(scope) {
+  const mode = autoOAuthState.mode === "login_only" ? "login_only" : "oauth";
+  const s = scope || byId("ao-scope")?.value || (mode === "login_only" ? "rt_no_browser" : "unauth_all");
+  if (s === "custom_ids") {
+    const idSet = new Set(autoOAuthState.customAccountIds || []);
+    return state.accounts.filter((a) => idSet.has(a.id));
   }
-  return list.filter((a) => state.secretsMap.get(a.id)?.hasPassword);
+  if (mode === "login_only") {
+    if (s === "rt_no_browser") {
+      return state.accounts.filter((a) => rtPanel.hasToken(a.id) && !a.hasBrowserProfile);
+    }
+    if (s === "no_browser_all") {
+      return state.accounts.filter((a) => !a.hasBrowserProfile);
+    }
+    if (s === "selected_all") {
+      return state.accounts.filter((a) => state.selected.has(a.id));
+    }
+    if (s === "filtered_all") {
+      return filteredAccounts();
+    }
+    return state.accounts;
+  }
+  if (s === "selected_all") {
+    return state.accounts.filter((a) => state.selected.has(a.id));
+  }
+  if (s === "selected_unauth") {
+    return state.accounts.filter((a) => state.selected.has(a.id) && !rtPanel.hasToken(a.id));
+  }
+  if (s === "unauth_filtered") {
+    return filteredAccounts().filter((a) => !rtPanel.hasToken(a.id));
+  }
+  return state.accounts.filter((a) => !rtPanel.hasToken(a.id));
+}
+
+function getAutoOAuthTargets(scope) {
+  return getAutoOAuthRawScopeList(scope).filter((a) => state.secretsMap.get(a.id)?.hasPassword);
+}
+
+function rebuildAutoOAuthScopeOptions(preferredScope = "") {
+  const scopeEl = byId("ao-scope");
+  if (!scopeEl) return;
+  const isLoginOnly = autoOAuthState.mode === "login_only";
+  const hasCustom = Array.isArray(autoOAuthState.customAccountIds) && autoOAuthState.customAccountIds.length > 0;
+  const opts = [];
+  if (hasCustom) {
+    const label = autoOAuthState.customLabel || `指定批次账号 (${autoOAuthState.customAccountIds.length} 个)`;
+    opts.push({ value: "custom_ids", label: `📌 ${label}` });
+  }
+  if (isLoginOnly) {
+    opts.push(
+      { value: "rt_no_browser", label: "已有 RT 但尚未登录浏览器的账号（推荐）" },
+      { value: "no_browser_all", label: "全部尚未登录浏览器的账号（含未授权）" },
+      { value: "selected_all", label: "已勾选的全部账号（含重新校验/刷新登录态）" },
+      { value: "filtered_all", label: "当前筛选列表中的全部账号" },
+      { value: "all_with_pwd", label: "全部已保存密码的账号" },
+    );
+  } else {
+    opts.push(
+      { value: "unauth_all", label: "所有未授权且已保存密码的账号（推荐）" },
+      { value: "unauth_filtered", label: "当前筛选列表中未授权的账号" },
+      { value: "selected_unauth", label: "仅已勾选且未授权的账号" },
+      { value: "selected_all", label: "已勾选的全部账号（含重新授权）" },
+    );
+  }
+  const prevVal = scopeEl.value;
+  scopeEl.replaceChildren();
+  for (const item of opts) {
+    const opt = document.createElement("option");
+    opt.value = item.value;
+    opt.textContent = item.label;
+    scopeEl.append(opt);
+  }
+  const validValues = new Set(opts.map((o) => o.value));
+  if (preferredScope && validValues.has(preferredScope)) {
+    scopeEl.value = preferredScope;
+  } else if (hasCustom && validValues.has("custom_ids")) {
+    scopeEl.value = "custom_ids";
+  } else if (validValues.has(prevVal)) {
+    scopeEl.value = prevVal;
+  } else {
+    scopeEl.value = isLoginOnly ? "rt_no_browser" : "unauth_all";
+  }
+}
+
+function applyAutoOAuthModeUI(mode, preferredScope = "") {
+  const nextMode = mode === "login_only" ? "login_only" : "oauth";
+  autoOAuthState.mode = nextMode;
+  const isLoginOnly = nextMode === "login_only";
+
+  for (const tabBtn of document.querySelectorAll("#ao-mode-tabs [data-ao-mode]")) {
+    const active = tabBtn.dataset.aoMode === nextMode;
+    tabBtn.classList.toggle("is-active", active);
+    tabBtn.setAttribute("aria-selected", active ? "true" : "false");
+    tabBtn.disabled = autoOAuthState.running;
+  }
+
+  const titleEl = byId("ao-title");
+  if (titleEl) {
+    titleEl.textContent = isLoginOnly
+      ? "⚡ 后台批量自动登录浏览器（仅留存登录态，不动 RT）"
+      : "⚡ 后台批量自动授权（自动登录 + 2FA + 点击允许）";
+  }
+  const subEl = byId("ao-subtitle");
+  if (subEl) {
+    subEl.textContent = isLoginOnly
+      ? "适合已导入 RT 的账号：在屏外静默启动各账号独立 ShardX / Chrome 指纹窗口自动完成 Google 登录并持久化 Cookie，绝不覆盖已有 RT；遇人机或手机验证自动跳过。"
+      : "使用各账号独立的 ShardX / Chrome 真指纹窗口在屏外静默运行，不抢键鼠焦点；遇到人机验证码或手机/扫码验证立即自动跳过并记入待人工处理列表。";
+  }
+  const scopeLabel = byId("ao-scope-label");
+  if (scopeLabel) scopeLabel.textContent = isLoginOnly ? "登录目标范围" : "授权目标范围";
+  const autoCheckWrap = byId("ao-auto-check-wrap");
+  if (autoCheckWrap) autoCheckWrap.hidden = isLoginOnly;
+  const okLabel = byId("ao-stat-ok-label");
+  if (okLabel) okLabel.textContent = isLoginOnly ? "登录成功" : "授权成功";
+  const startBtn = byId("ao-start");
+  if (startBtn && !autoOAuthState.running) {
+    startBtn.textContent = isLoginOnly ? "开始后台登录" : "开始后台授权";
+  }
+
+  rebuildAutoOAuthScopeOptions(preferredScope);
+  updateAutoOAuthSummaryUI();
 }
 
 function updateAutoOAuthSummaryUI() {
-  const targets = getAutoOAuthTargets();
+  const isLoginOnly = autoOAuthState.mode === "login_only";
+  const raw = getAutoOAuthRawScopeList();
+  const targets = raw.filter((a) => state.secretsMap.get(a.id)?.hasPassword);
   const proxyBound = targets.filter((a) => a.networkMode === "proxy").length;
   const distinctProxies = new Set(targets.filter((a) => a.networkMode === "proxy").map((a) => a.proxyId || a.proxyLabel || a.id)).size;
-  const missingPwd = (() => {
-    const scope = byId("ao-scope")?.value || "unauth_all";
-    const raw = scope === "selected_all"
-      ? state.accounts.filter((a) => state.selected.has(a.id))
-      : scope === "selected_unauth"
-        ? state.accounts.filter((a) => state.selected.has(a.id) && !rtPanel.hasToken(a.id))
-        : scope === "unauth_filtered"
-          ? filteredAccounts().filter((a) => !rtPanel.hasToken(a.id))
-          : state.accounts.filter((a) => !rtPanel.hasToken(a.id));
-    return Math.max(0, raw.length - targets.length);
-  })();
+  const missingPwd = Math.max(0, raw.length - targets.length);
 
   const countEl = byId("ao-target-count");
   if (countEl) {
@@ -5509,7 +5660,7 @@ function updateAutoOAuthSummaryUI() {
   const hintEl = byId("ao-proxy-hint");
   if (hintEl) {
     if (targets.length === 0) {
-      hintEl.textContent = "当前范围无可自动授权的账号";
+      hintEl.textContent = isLoginOnly ? "当前范围无可自动登录的账号（可切换上方目标范围）" : "当前范围无可自动授权的账号";
     } else if (proxyBound === targets.length && distinctProxies >= 2) {
       hintEl.textContent = `✓ 全部已绑独立代理（${distinctProxies} 个出口 IP），推荐并发 2`;
     } else if (proxyBound > 0) {
@@ -5530,6 +5681,7 @@ function renderAutoOAuthManualList() {
   const pillEl = byId("ao-manual-count-pill");
   if (!section || !listEl) return;
 
+  const isLoginOnly = autoOAuthState.mode === "login_only";
   const items = autoOAuthState.manualQueue || [];
   section.hidden = items.length === 0;
   if (pillEl) pillEl.textContent = `${items.length} 个待处理`;
@@ -5544,11 +5696,15 @@ function renderAutoOAuthManualList() {
     );
     const actions = node("div", "", "ao-manual-actions");
     const acc = state.accounts.find((a) => a.id === item.accountId);
-    const authBtn = button("前台授权", "mini-btn", () => {
+    const primaryBtn = button(isLoginOnly ? "前台打开登录" : "前台授权", "mini-btn", () => {
       const latest = state.accounts.find((a) => a.id === item.accountId) || acc;
       if (!latest) return;
       autoOAuthDialog.close();
-      rtPanel.quickAuth(latest, true, state.autoFill);
+      if (isLoginOnly) {
+        openAccountUrl(latest, GOOGLE_MANUAL_LOGIN_URL, "Google 登录页");
+      } else {
+        rtPanel.quickAuth(latest, true, state.autoFill);
+      }
     });
     const verifyBtn = button("验证反重力", "mini-btn", () => {
       const latest = state.accounts.find((a) => a.id === item.accountId) || acc;
@@ -5556,7 +5712,7 @@ function renderAutoOAuthManualList() {
       autoOAuthDialog.close();
       verifyAntigravity(latest);
     });
-    actions.append(authBtn, verifyBtn);
+    actions.append(primaryBtn, verifyBtn);
     row.append(info, actions);
     listEl.append(row);
   }
@@ -5584,6 +5740,9 @@ function syncAutoOAuthProgressUI(labelText) {
   byId("ao-delay").disabled = autoOAuthState.running;
   byId("ao-window-mode").disabled = autoOAuthState.running;
   byId("ao-auto-check").disabled = autoOAuthState.running;
+  for (const tabBtn of document.querySelectorAll("#ao-mode-tabs [data-ao-mode]")) {
+    tabBtn.disabled = autoOAuthState.running;
+  }
 
   renderAutoOAuthManualList();
   renderNavigation();
@@ -5598,12 +5757,22 @@ function appendAutoOAuthLog(text, kind = "") {
   logEl.scrollTop = logEl.scrollHeight;
 }
 
-async function openAutoOAuthDialog(defaultScope = "") {
+function openAutoLoginDialog(accountIds = null, customLabel = "", defaultScope = "") {
+  const cleanIds = Array.isArray(accountIds) ? [...new Set(accountIds.map(String).filter(Boolean))] : [];
+  return openAutoOAuthDialog(defaultScope, {
+    mode: "login_only",
+    customAccountIds: cleanIds,
+    customLabel: String(customLabel || ""),
+  });
+}
+
+async function openAutoOAuthDialog(defaultScope = "", options = {}) {
   aoFeedback("");
   try {
     const srv = await invoke("auto_oauth_state");
     if (srv) {
       autoOAuthState.running = Boolean(srv.running);
+      if (srv.running && srv.mode) autoOAuthState.mode = srv.mode === "login_only" ? "login_only" : "oauth";
       autoOAuthState.total = Number(srv.total) || 0;
       autoOAuthState.completed = Number(srv.completed) || 0;
       autoOAuthState.successCount = Number(srv.successCount) || 0;
@@ -5614,38 +5783,71 @@ async function openAutoOAuthDialog(defaultScope = "") {
   } catch { /* ignore */ }
 
   if (!autoOAuthState.running) {
-    if (defaultScope) {
-      byId("ao-scope").value = defaultScope;
-    } else if (state.selected.size > 0) {
-      const selUnauth = state.accounts.filter((a) => state.selected.has(a.id) && !rtPanel.hasToken(a.id)).length;
-      byId("ao-scope").value = selUnauth > 0 ? "selected_unauth" : "unauth_all";
-    } else {
-      byId("ao-scope").value = "unauth_all";
+    const desiredMode = options?.mode === "login_only" ? "login_only" : (options?.mode === "oauth" ? "oauth" : "oauth");
+    autoOAuthState.customAccountIds = Array.isArray(options?.customAccountIds) ? [...new Set(options.customAccountIds.map(String).filter(Boolean))] : [];
+    autoOAuthState.customLabel = String(options?.customLabel || "");
+
+    let pickScope = defaultScope || "";
+    if (!pickScope) {
+      if (autoOAuthState.customAccountIds.length > 0) {
+        pickScope = "custom_ids";
+      } else if (desiredMode === "login_only") {
+        const hasRtNoBrowser = state.accounts.some((a) => rtPanel.hasToken(a.id) && !a.hasBrowserProfile && state.secretsMap.get(a.id)?.hasPassword);
+        if (hasRtNoBrowser) pickScope = "rt_no_browser";
+        else if (state.selected.size > 0) pickScope = "selected_all";
+        else pickScope = "no_browser_all";
+      } else if (state.selected.size > 0) {
+        const selUnauth = state.accounts.filter((a) => state.selected.has(a.id) && !rtPanel.hasToken(a.id)).length;
+        pickScope = selUnauth > 0 ? "selected_unauth" : "unauth_all";
+      } else {
+        pickScope = "unauth_all";
+      }
     }
+    applyAutoOAuthModeUI(desiredMode, pickScope);
     const targets = getAutoOAuthTargets();
     const proxyBound = targets.filter((a) => a.networkMode === "proxy").length;
     byId("ao-concurrency").value = (targets.length > 1 && proxyBound >= Math.ceil(targets.length / 2)) ? "2" : "1";
+  } else {
+    applyAutoOAuthModeUI(autoOAuthState.mode);
   }
 
-  updateAutoOAuthSummaryUI();
-  syncAutoOAuthProgressUI(autoOAuthState.running ? "后台自动授权运行中…" : (autoOAuthState.total > 0 ? "上次后台授权结果" : ""));
+  const isLoginOnly = autoOAuthState.mode === "login_only";
+  syncAutoOAuthProgressUI(
+    autoOAuthState.running
+      ? (isLoginOnly ? "后台自动登录浏览器运行中…" : "后台自动授权运行中…")
+      : (autoOAuthState.total > 0 ? (isLoginOnly ? "上次后台登录结果" : "上次后台授权结果") : ""),
+  );
   if (!autoOAuthDialog.open) autoOAuthDialog.showModal();
 }
 
 byId("ao-close").addEventListener("click", () => autoOAuthDialog.close());
 byId("ao-done").addEventListener("click", () => autoOAuthDialog.close());
 byId("ao-scope").addEventListener("change", updateAutoOAuthSummaryUI);
+for (const tabBtn of document.querySelectorAll("#ao-mode-tabs [data-ao-mode]")) {
+  tabBtn.addEventListener("click", () => {
+    if (autoOAuthState.running) return;
+    const nextMode = tabBtn.dataset.aoMode === "login_only" ? "login_only" : "oauth";
+    applyAutoOAuthModeUI(nextMode);
+  });
+}
 
 byId("ao-start").addEventListener("click", async () => {
+  const mode = autoOAuthState.mode === "login_only" ? "login_only" : "oauth";
+  const isLoginOnly = mode === "login_only";
   const targets = getAutoOAuthTargets();
   if (targets.length === 0) {
-    aoFeedback("当前范围没有可自动授权的账号（需未授权且已保存登录密码）。", true);
+    aoFeedback(
+      isLoginOnly
+        ? "当前范围没有可自动登录的账号（需已保存登录密码，可切换目标范围）。"
+        : "当前范围没有可自动授权的账号（需未授权且已保存登录密码）。",
+      true,
+    );
     return;
   }
   const concurrency = Number(byId("ao-concurrency").value) || 1;
   const delayMs = Number(byId("ao-delay").value) || 4000;
   const visibleWindow = byId("ao-window-mode").value === "visible";
-  const autoCheckAfterAuth = Boolean(byId("ao-auto-check").checked);
+  const autoCheckAfterAuth = !isLoginOnly && Boolean(byId("ao-auto-check").checked);
 
   byId("ao-log").replaceChildren();
   byId("ao-log").hidden = false;
@@ -5658,16 +5860,17 @@ byId("ao-start").addEventListener("click", async () => {
   autoOAuthState.failCount = 0;
   autoOAuthState.manualQueue = [];
   bgTaskManager.start("auto_oauth", {
-    title: "后台批量自动授权",
+    title: isLoginOnly ? "后台批量自动登录" : "后台批量自动授权",
     dialog: autoOAuthDialog,
     bgBtnId: "ao-bg-btn",
     onStop: () => { invoke("auto_oauth_cancel").catch(() => {}); },
   });
   bgTaskManager.update("auto_oauth", { current: 0, total: targets.length, text: `准备开始 (0/${targets.length})…` });
-  syncAutoOAuthProgressUI(`已启动后台授权（共 ${targets.length} 个 · 并发 ${concurrency}）…`);
+  syncAutoOAuthProgressUI(`已启动${isLoginOnly ? "后台登录" : "后台授权"}（共 ${targets.length} 个 · 并发 ${concurrency}）…`);
 
   try {
     const summary = await invoke("auto_oauth_start", {
+      mode,
       accountIds: targets.map((a) => a.id),
       concurrency,
       delayMs,
@@ -5682,9 +5885,9 @@ byId("ao-start").addEventListener("click", async () => {
     autoOAuthState.manualCount = summary.manualCount;
     autoOAuthState.failCount = summary.failCount;
     autoOAuthState.manualQueue = summary.manualQueue || [];
-    syncAutoOAuthProgressUI("后台批量授权已结束");
+    syncAutoOAuthProgressUI(isLoginOnly ? "后台批量登录已结束" : "后台批量授权已结束");
     await loadWorkspace();
-    const aoDoneText = `后台批量授权结束：成功 ${summary.successCount} · 待人工 ${summary.manualCount} · 失败 ${summary.failCount}。`;
+    const aoDoneText = `${isLoginOnly ? "后台批量登录" : "后台批量授权"}结束：成功 ${summary.successCount} · 待人工 ${summary.manualCount} · 失败 ${summary.failCount}。`;
     aoFeedback(`✓ 完成！成功 ${summary.successCount} · 需人工接管 ${summary.manualCount} · 失败 ${summary.failCount}。`);
     bgTaskManager.finish("auto_oauth", { summary: aoDoneText, isError: summary.failCount > 0 && summary.successCount === 0 });
     message(aoDoneText);
@@ -5711,10 +5914,12 @@ byId("ao-cancel-run").addEventListener("click", async () => {
 if (window.accountWorkspace.onAutoOAuthEvent) {
   window.accountWorkspace.onAutoOAuthEvent((ev) => {
     if (!ev) return;
+    if (ev.mode) autoOAuthState.mode = ev.mode === "login_only" ? "login_only" : "oauth";
+    const isLoginOnly = autoOAuthState.mode === "login_only";
     if (ev.type === "start") {
       autoOAuthState.running = true;
       autoOAuthState.total = ev.total || 0;
-      appendAutoOAuthLog(`▶ 开始后台批量授权：共 ${ev.total} 个账号（并发 ${ev.concurrency} · ${ev.visibleWindow ? "前台可见" : "屏外静默"}）`);
+      appendAutoOAuthLog(`▶ 开始${isLoginOnly ? "后台批量自动登录浏览器（保留原 RT）" : "后台批量授权"}：共 ${ev.total} 个账号（并发 ${ev.concurrency} · ${ev.visibleWindow ? "前台可见" : "屏外静默"}）`);
       syncAutoOAuthProgressUI(`后台运行中（并发 ${ev.concurrency}）…`);
     } else if (ev.type === "item_start") {
       syncAutoOAuthProgressUI(`[${ev.index}/${ev.total}] 正在处理 ${ev.email}…`);
@@ -6984,6 +7189,11 @@ function openRowContextMenu(clientX, clientY, account) {
 
   addItem(running ? "关闭该账号浏览器" : "打开独立浏览器", () => (running ? closeAccount(account) : openAccount(account)));
   addItem("弹出置顶小浮窗", () => openFloatingFor(account.id));
+  addItem(
+    sec?.hasPassword ? "⚡ 后台自动登录浏览器（不改 RT）" : "⚡ 后台自动登录浏览器（需先存密码）",
+    () => openAutoLoginDialog([account.id], account.email),
+    { disabled: !sec?.hasPassword },
+  );
   if (!rtPanel.isAuthorized(account.id)) {
     addItem("网页授权拿 RT", () => rtPanel.quickAuth(account, state.autoFloating, state.autoFill));
   }
@@ -7285,7 +7495,8 @@ function buildCommandPaletteEntries(queryText) {
     { kind: "cmd", title: "批量测 RT / 额度", sub: "检测反重力状态与实时额度", keywords: "rt quota 测 额度", run: () => rtPanel.openBatch({ mode: "check" }) },
     { kind: "cmd", title: "批量测地区 / 付款 / 家庭", sub: "屏外读取关联地区、付款资料与家庭组", keywords: "region payment family 地区 付款 家庭", run: () => openBatchProbeDialog() },
     { kind: "cmd", title: "批量自动关闭付款资料", sub: "自动过 2FA/密码重验并批量关闭 Google 付款资料", keywords: "close payment profile 关闭 付款资料 支付资料", run: () => openClosePaymentDialog() },
-    { kind: "cmd", title: "后台自动授权", sub: "屏外自动登录 + 2FA 换取 RT", keywords: "oauth auth 授权 自动", run: () => openAutoOAuthDialog() },
+    { kind: "cmd", title: "后台自动授权", sub: "屏外自动登录 + 2FA 换取 RT", keywords: "oauth auth 授权 自动", run: () => openAutoOAuthDialog("", { mode: "oauth" }) },
+    { kind: "cmd", title: "后台自动登录浏览器（自带 RT 号）", sub: "屏外自动登录 Google 留存浏览器登录态，不改动已有 RT", keywords: "auto login browser 自动登录 浏览器 rt", run: () => openAutoLoginDialog() },
     { kind: "cmd", title: "打开 5sim 接码助手", sub: "配置 5sim API Key / 国家 / 运营商", keywords: "5sim sms 接码", run: () => openFiveSimDialog() },
     { kind: "cmd", title: "代理池管理", sub: "导入、测速与分配独立代理节点", keywords: "proxy 代理 代理池", run: () => openProxyPoolDialog() },
     { kind: "cmd", title: "全局设置与托盘 / 主题", sub: "默认启动页、防关联、系统托盘与主题色", keywords: "settings tray theme 设置 托盘 主题", run: () => openSettingsDialog() },

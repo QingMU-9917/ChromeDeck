@@ -18,6 +18,10 @@ const { canonicalEmailKey } = require("./store.cjs");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const GOOGLE_LOGIN_URL = "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmyaccount.google.com%2F";
+const LOGGED_IN_MYACCOUNT_TEXT_RE = /欢迎使用|歡迎使用|管理您的\s*google\s*账号|管理您的\s*google\s*帳戶|welcome,\s|manage your google account|google アカウントを管理|個人情報/i;
+const LOGGED_OUT_INTRO_TEXT_RE = /create an account|create a google account|创建\s*google\s*账号|建立\s*google\s*帳戶|go to google account/i;
+
 const CAPTCHA_URL_RE = /challenge\/(recaptcha|bc)|captcha|turnstile|arkoselabs|hcaptcha/i;
 const CAPTCHA_TEXT_RE = /verify you are human|i['’]?m not a robot|type the text you hear or see|输入您看到的文字|输入图中|图形验证|图片验证|人机验证|ロボットではない/i;
 
@@ -84,10 +88,12 @@ function allocateFreePort() {
 }
 
 /**
- * 纯函数：根据页面 DOM 快照、凭据和已执行步数，决策后台自动授权的下一步动作。
+ * 纯函数：根据页面 DOM 快照、凭据和已执行步数，决策后台自动授权 / 后台自动登录的下一步动作。
  * 严格遵守人机安全边界：任何 CAPTCHA / 手机 / QR / 禁用页都直接返回 manual_required。
+ * options.mode === "login_only" 时只完成 Google 账号登录并将 Cookie 落盘到独立 Profile，不触发 OAuth 授权确认。
  */
-function classifyGooglePage(snapshot, creds, stepCounts = {}) {
+function classifyGooglePage(snapshot, creds, stepCounts = {}, options = {}) {
+  const mode = options?.mode === "login_only" ? "login_only" : "oauth";
   const url = String(snapshot?.url || "");
   const { host, pathname, hostPath } = parseAutoOAuthUrl(url);
   const bodyText = String(snapshot?.bodyText || "");
@@ -95,15 +101,47 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
   const inputs = Array.isArray(snapshot?.inputs) ? snapshot.inputs : [];
   const buttons = Array.isArray(snapshot?.buttons) ? snapshot.buttons : [];
   const chooserEmails = Array.isArray(snapshot?.chooserEmails) ? snapshot.chooserEmails : [];
-  const options = Array.isArray(snapshot?.options) ? snapshot.options : [];
+  const optionsList = Array.isArray(snapshot?.options) ? snapshot.options : [];
   const hasRecaptcha = Boolean(snapshot?.hasRecaptcha);
   const hasQrCanvasOrImg = Boolean(snapshot?.hasQrCode);
   const uncheckedConsentBoxes = Number(snapshot?.uncheckedConsentBoxes || 0);
+  const hasSignOutLink = Boolean(snapshot?.hasSignOutLink);
+  const signedInEmail = String(snapshot?.signedInEmail || "").trim();
 
   const count = (key) => Number(stepCounts[key] || 0);
 
-  // 0. 已经跳回本地回调页
-  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/(oauth-callback|callback)/i.test(url)) {
+  // 0. 完成态检测：oauth 模式看本地回调；login_only 模式看已登录的 myaccount.google.com
+  if (mode === "login_only" && host === "myaccount.google.com") {
+    if (/\/interstitials\/birthday\b/i.test(pathname)) {
+      return {
+        action: "login_done",
+        code: "logged_in_birthday",
+        birthdayInterstitial: true,
+        reason: "已成功登录浏览器（触发补填生日提示页，Cookie 登录态已保存）",
+      };
+    }
+    const isIntroPage = /^\/intro(\/|$)/i.test(pathname);
+    const isInterstitial = /^\/interstitials(\/|$)/i.test(pathname);
+    const looksSignedIn =
+      hasSignOutLink ||
+      Boolean(signedInEmail) ||
+      (!isIntroPage && !isInterstitial && LOGGED_IN_MYACCOUNT_TEXT_RE.test(bodyText) && !LOGGED_OUT_INTRO_TEXT_RE.test(bodyText));
+    if (!isIntroPage && !isInterstitial && looksSignedIn) {
+      if (signedInEmail && creds?.email && canonicalEmailKey(signedInEmail) !== canonicalEmailKey(creds.email)) {
+        return {
+          action: "manual_required",
+          code: "wrong_signed_in_account",
+          reason: `该浏览器目录当前登录的是 ${signedInEmail}（与目标账号不一致），已自动跳过`,
+        };
+      }
+      return {
+        action: "login_done",
+        code: "ok",
+        reason: "已登录 Google 账号并保存浏览器登录态",
+      };
+    }
+  }
+  if (mode === "oauth" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/(oauth-callback|callback)/i.test(url)) {
     return { action: "wait_callback", reason: "已回跳本地回调地址，等待换取 RT…" };
   }
 
@@ -131,8 +169,8 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
     return { action: "manual_required", code: "phone_or_qr", reason: "触发手机短信/扫码验证，已自动跳过" };
   }
 
-  // 3. OAuth 授权确认页（严格匹配 hostPath，绝不误匹配邮箱页 continue=signin/oauth/v3/consent！）
-  if (CONSENT_EXACT_URL_RE.test(hostPath) || (CONSENT_URL_RE.test(hostPath) && !CHOOSER_URL_RE.test(pathname))) {
+  // 3. OAuth 授权确认页（仅 oauth 模式触发；严格匹配 hostPath，绝不误匹配邮箱页 continue=signin/oauth/v3/consent！）
+  if (mode === "oauth" && (CONSENT_EXACT_URL_RE.test(hostPath) || (CONSENT_URL_RE.test(hostPath) && !CHOOSER_URL_RE.test(pathname)))) {
     const approveBtn = buttons.find((b) => b.isApproveId || CONSENT_APPROVE_BTN_RE.test(String(b.text || "").trim()));
     if (approveBtn) {
       if (count("consent") >= 5) {
@@ -172,13 +210,13 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
   // 5. 校验方式选择页（/challenge/selection）：优先自动选 TOTP 或辅助邮箱，都没有则跳过
   if (SELECTION_URL_RE.test(pathname)) {
     if (creds?.hasTotp) {
-      const totpOpt = options.find((o) => TOTP_OPTION_RE.test(String(o.text || "")));
+      const totpOpt = optionsList.find((o) => TOTP_OPTION_RE.test(String(o.text || "")));
       if (totpOpt && count("select_totp") < 1) {
         return { action: "click_option", step: "select_totp", optionIndex: totpOpt.index, reason: "选择 2FA 身份验证器方式" };
       }
     }
     if (creds?.recoveryEmail) {
-      const recOpt = options.find((o) => RECOVERY_OPTION_RE.test(String(o.text || "")));
+      const recOpt = optionsList.find((o) => RECOVERY_OPTION_RE.test(String(o.text || "")));
       if (recOpt && count("select_recovery") < 1) {
         return { action: "click_option", step: "select_recovery", optionIndex: recOpt.index, reason: "选择辅助邮箱校验方式" };
       }
@@ -299,8 +337,8 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
     }
   }
 
-  // 12. 兜底：若页面本身无输入框，但存在明确的「继续 / 允许」按钮且处于 accounts.google.com 授权链路上
-  if (inputs.filter((i) => i.visible).length === 0 && host === "accounts.google.com" && /oauth|consent|firstparty/i.test(pathname)) {
+  // 12. 兜底：仅 oauth 模式下，若页面本身无输入框，但存在明确的「继续 / 允许」按钮且处于 accounts.google.com 授权链路上
+  if (mode === "oauth" && inputs.filter((i) => i.visible).length === 0 && host === "accounts.google.com" && /oauth|consent|firstparty/i.test(pathname)) {
     const approveBtn = buttons.find((b) => b.isApproveId || CONSENT_APPROVE_BTN_RE.test(String(b.text || "").trim()));
     if (approveBtn && count("consent") < 5) {
       return {
@@ -534,6 +572,14 @@ const SNAPSHOT_EXPR = `(() => {
     .some((el) => isVis(el) && !String(el.getAttribute("src") || "").includes("size=invisible"));
   const hasQrCode = location.pathname.includes("/challenge/iap/qrcode") || /g\\.co\\/verify\\//.test(document.body?.innerText || "");
   const uncheckedConsentBoxes = Array.from(document.querySelectorAll("input[type='checkbox']")).filter((el) => isVis(el) && !el.checked && !el.disabled).length;
+  const signOutNode = document.querySelector("a[href*='SignOutOptions'], a[aria-label*='Google Account:' i], a[aria-label*='Google 账号：'], a[aria-label*='Google 帳戶：'], a[aria-label*='Google アカウント:']");
+  const hasSignOutLink = Boolean(signOutNode);
+  let signedInEmail = "";
+  if (signOutNode) {
+    const labelStr = String(signOutNode.getAttribute("aria-label") || signOutNode.getAttribute("title") || "");
+    const m = labelStr.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}/i);
+    if (m) signedInEmail = m[0].toLowerCase();
+  }
   return {
     url: location.href,
     readyState: document.readyState,
@@ -548,6 +594,8 @@ const SNAPSHOT_EXPR = `(() => {
     hasRecaptcha,
     hasQrCode,
     uncheckedConsentBoxes,
+    hasSignOutLink,
+    signedInEmail,
   };
 })()`;
 
@@ -792,6 +840,7 @@ function createAutoOAuthController({
   prepareProxyBridgeForAccount,
   transportForAccount,
   saveAuthorizedToken,
+  onLoginSuccess,
   postAuthorizeCheck,
   onProgress,
 }) {
@@ -799,6 +848,7 @@ function createAutoOAuthController({
   let lastSummary = {
     running: false,
     runId: "",
+    mode: "oauth",
     total: 0,
     completed: 0,
     successCount: 0,
@@ -834,6 +884,7 @@ function createAutoOAuthController({
   }
 
   async function runSingleAccount(accountId, opts, runCtx) {
+    const isLoginOnly = opts.mode === "login_only";
     const account = getAccountById(accountId);
     if (!account) {
       return { accountId, email: "", status: "failed", code: "not_found", reason: "账号不存在" };
@@ -841,7 +892,13 @@ function createAutoOAuthController({
     const email = account.email || "";
     const creds = getCredentialsForAccount(accountId);
     if (!creds?.password) {
-      return { accountId, email, status: "failed", code: "missing_password", reason: "未保存登录密码，无法自动授权" };
+      return {
+        accountId,
+        email,
+        status: "failed",
+        code: "missing_password",
+        reason: isLoginOnly ? "未保存登录密码，无法自动登录浏览器" : "未保存登录密码，无法自动授权",
+      };
     }
 
     const profileDir = getProfileDirForAccount(account);
@@ -859,6 +916,7 @@ function createAutoOAuthController({
       emit({
         type: "item_step",
         runId: runCtx.runId,
+        mode: isLoginOnly ? "login_only" : "oauth",
         accountId,
         email,
         step: stepText,
@@ -871,21 +929,28 @@ function createAutoOAuthController({
     let launched = false;
 
     try {
-      stepEmit("准备代理与回调端口…");
+      stepEmit(isLoginOnly ? "准备代理与独立浏览器…" : "准备代理与回调端口…");
       const bridgeProxyUrl = await prepareProxyBridgeForAccount(account);
-      sessionObj = await oauthMod.startOAuthSession({
-        clientLabel: opts.clientLabel || "antigravity",
-        loginHint: email,
-        preferredPort: 0,
-      });
-      runCtx.activeSessions.add(sessionObj);
-
-      const doFetch = await transportForAccount(accountId);
+      let doFetch = null;
       let callbackToken = null;
       let callbackError = null;
-      const tokenPromise = sessionObj.waitForToken(doFetch)
-        .then((tok) => { callbackToken = tok; return tok; })
-        .catch((err) => { callbackError = err; return null; });
+      let tokenPromise = null;
+      let launchUrl = GOOGLE_LOGIN_URL;
+
+      if (!isLoginOnly) {
+        sessionObj = await oauthMod.startOAuthSession({
+          clientLabel: opts.clientLabel || "antigravity",
+          loginHint: email,
+          preferredPort: 0,
+        });
+        runCtx.activeSessions.add(sessionObj);
+
+        doFetch = await transportForAccount(accountId);
+        tokenPromise = sessionObj.waitForToken(doFetch)
+          .then((tok) => { callbackToken = tok; return tok; })
+          .catch((err) => { callbackError = err; return null; });
+        launchUrl = sessionObj.authUrl;
+      }
 
       cdpPort = await allocateFreePort();
       const extraArgs = [
@@ -904,7 +969,7 @@ function createAutoOAuthController({
         ...getBrowserEnvOptions(account),
         networkMode: account.networkMode,
         bridgeProxyUrl,
-        launchUrl: sessionObj.authUrl,
+        launchUrl,
         extraArgs,
       });
       launched = true;
@@ -921,14 +986,17 @@ function createAutoOAuthController({
       let lastUrl = "";
       let sameUrlSince = Date.now();
       let lastAction = null;
+      let loginDoneInfo = null;
 
       while (Date.now() < deadline) {
         if (runCtx.cancelled) {
           return { accountId, email, status: "cancelled", code: "cancelled", reason: "已手动停止队列" };
         }
-        if (callbackToken) break;
-        if (callbackError) {
-          throw callbackError;
+        if (!isLoginOnly) {
+          if (callbackToken) break;
+          if (callbackError) {
+            throw callbackError;
+          }
         }
 
         // 若目标页已跳转关闭/重新创建，重新附着最新 page target
@@ -999,10 +1067,19 @@ function createAutoOAuthController({
           lastAction = null;
         }
 
-        const decision = classifyGooglePage(snap, creds, stepCounts);
+        const decision = classifyGooglePage(snap, creds, stepCounts, { mode: isLoginOnly ? "login_only" : "oauth" });
         if (decision.reason && decision.reason !== lastReason) {
           lastReason = decision.reason;
           stepEmit(decision.reason);
+        }
+
+        if (decision.action === "login_done" && isLoginOnly) {
+          loginDoneInfo = {
+            alreadyLoggedIn: Object.keys(stepCounts).length === 0,
+            birthdayInterstitial: Boolean(decision.birthdayInterstitial),
+            code: decision.code || "ok",
+          };
+          break;
         }
 
         if (decision.action === "manual_required") {
@@ -1083,6 +1160,43 @@ function createAutoOAuthController({
         await sleep(750);
       }
 
+      if (isLoginOnly) {
+        if (!loginDoneInfo) {
+          let pagePath = "";
+          try { pagePath = lastUrl ? new URL(lastUrl).pathname : ""; } catch { /* ignore */ }
+          const diag = [pagePath, lastReason].filter(Boolean).join(" · ");
+          return {
+            accountId,
+            email,
+            status: "manual_required",
+            code: "timeout",
+            reason: `等待登录完成超时（${Math.round(perAccountTimeoutMs / 1000)}s${diag ? `，停留：${diag}` : ""}），已自动跳过`,
+          };
+        }
+
+        stepEmit("登录成功，正在保存 Cookie 登录态并关闭后台窗口…");
+        await sleep(900);
+        if (pageClient) { try { pageClient.close(); } catch { /* ignore */ } pageClient = null; }
+        if (launched) {
+          await gracefulCloseBrowser(cdpPort, browser, profileDir);
+          launched = false;
+        }
+        if (typeof onLoginSuccess === "function") {
+          try { await onLoginSuccess(account, loginDoneInfo); } catch { /* non-fatal */ }
+        }
+        return {
+          accountId,
+          email,
+          status: "success",
+          code: loginDoneInfo.alreadyLoggedIn ? "already_logged_in" : (loginDoneInfo.code || "ok"),
+          reason: loginDoneInfo.alreadyLoggedIn
+            ? "浏览器已有有效登录态，已校验完成（保留原 RT）"
+            : (loginDoneInfo.birthdayInterstitial
+              ? "后台登录成功（账号触发补填生日页，Cookie 登录态已落盘，保留原 RT）"
+              : "后台自动登录成功，浏览器登录态已保存（保留原 RT）"),
+        };
+      }
+
       if (!callbackToken) {
         // 给 token 交换留一点收尾窗口
         await Promise.race([tokenPromise, sleep(2500)]);
@@ -1152,20 +1266,22 @@ function createAutoOAuthController({
   }
 
   async function startBatch(args = {}) {
+    const mode = args.mode === "login_only" ? "login_only" : "oauth";
     if (activeRun) {
-      throw new Error("已有后台批量自动授权队列正在运行，请等待完成或先点击「停止」。");
+      throw new Error("已有后台批量队列正在运行，请等待完成或先点击「停止」。");
     }
     const accountIds = Array.isArray(args.accountIds) ? [...new Set(args.accountIds.map(String).filter(Boolean))] : [];
     if (accountIds.length === 0) {
-      throw new Error("没有需要自动授权的目标账号。");
+      throw new Error(mode === "login_only" ? "没有需要自动登录的目标账号。" : "没有需要自动授权的目标账号。");
     }
 
     const concurrency = Math.max(1, Math.min(3, Number(args.concurrency) || 1));
     const delayMs = Math.max(500, Math.min(20000, Number(args.delayMs) || 3500));
-    const runId = `ao_${Date.now().toString(36)}`;
+    const runId = `${mode === "login_only" ? "al" : "ao"}_${Date.now().toString(36)}`;
 
     const runCtx = {
       runId,
+      mode,
       cancelled: false,
       activeSessions: new Set(),
     };
@@ -1174,6 +1290,7 @@ function createAutoOAuthController({
     lastSummary = {
       running: true,
       runId,
+      mode,
       total: accountIds.length,
       completed: 0,
       successCount: 0,
@@ -1186,6 +1303,7 @@ function createAutoOAuthController({
     emit({
       type: "start",
       runId,
+      mode,
       total: accountIds.length,
       concurrency,
       visibleWindow: Boolean(args.visibleWindow),
@@ -1257,6 +1375,7 @@ function createAutoOAuthController({
       emit({
         type: "done",
         runId,
+        mode,
         cancelled: wasCancelled,
         total: lastSummary.total,
         completed: lastSummary.completed,
@@ -1278,6 +1397,7 @@ function createAutoOAuthController({
 }
 
 module.exports = {
+  GOOGLE_LOGIN_URL,
   classifyGooglePage,
   createAutoOAuthController,
 };

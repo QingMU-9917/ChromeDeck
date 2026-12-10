@@ -25,7 +25,7 @@
     return new Blob([bytes], { type: mimeType });
   }
 
-  function init({ byId, node, pill, button, invoke, loadWorkspace, message, getFilteredIds, getSelectedIds, getAutoFloating, getAutoFill }) {
+  function init({ byId, node, pill, button, invoke, loadWorkspace, message, getFilteredIds, getSelectedIds, getAutoFloating, getAutoFill, onOpenAutoLogin, getAccountLoginReadiness }) {
     const dialog = byId("rt-dialog");
     const feedback = byId("rt-feedback");
     const statusBox = byId("rt-status");
@@ -36,6 +36,10 @@
     const oauthBox = byId("rt-oauth-box");
     const oauthHint = byId("rt-oauth-hint");
     const oauthManualInput = byId("rt-oauth-manual-url");
+    const postLoginBar = byId("rt-post-login-bar");
+    const postLoginText = byId("rt-post-login-text");
+    const postLoginRunBtn = byId("rt-post-login-run");
+    const postLoginAllBtn = byId("rt-post-login-all");
 
     const batchDialog = byId("batch-dialog");
     const batchFeedback = byId("batch-feedback");
@@ -50,6 +54,30 @@
     let oauthPending = false;
     let oauthAccountId = "";
     let oauthAuthUrl = "";
+    let lastSavedRtAccountIds = [];
+
+    function renderPostLoginBar(savedIds = []) {
+      const ids = [...new Set((savedIds || []).map(String).filter(Boolean))];
+      lastSavedRtAccountIds = ids;
+      if (!postLoginBar || !postLoginText || !postLoginRunBtn) return;
+      if (ids.length === 0 || typeof onOpenAutoLogin !== "function") {
+        postLoginBar.hidden = true;
+        return;
+      }
+      const info = typeof getAccountLoginReadiness === "function"
+        ? getAccountLoginReadiness(ids)
+        : { withPassword: ids.length, withoutPassword: 0, noBrowser: ids.length };
+      if (info.withPassword > 0) {
+        const extra = info.withoutPassword > 0 ? `（另有 ${info.withoutPassword} 个未保存密码，需先补密码）` : "";
+        postLoginText.textContent = `✓ 本次已绑定 ${ids.length} 个账号的 RT，其中 ${info.withPassword} 个已保存密码，可直接后台屏外自动登录浏览器（不改动 RT）${extra}。`;
+        postLoginRunBtn.hidden = false;
+        postLoginRunBtn.textContent = `⚡ 后台自动登录刚导入账号 (${info.withPassword})`;
+      } else {
+        postLoginText.textContent = `✓ 本次已绑定 ${ids.length} 个账号的 RT；这些账号尚未保存登录密码，补齐密码后即可使用后台自动登录浏览器。`;
+        postLoginRunBtn.hidden = true;
+      }
+      postLoginBar.hidden = false;
+    }
 
     function say(text, isError = false) {
       feedback.textContent = text;
@@ -203,13 +231,23 @@
 
       const checkBtn = button("⚡ 测 RT / 查验证", "button primary", () => runCheck());
       const quota = button("拉取额度", "button", () => runQuota());
+      const autoLoginBtn = typeof onOpenAutoLogin === "function"
+        ? button("⚡ 后台登录浏览器", "button", () => {
+            const target = current;
+            if (!target) return;
+            dialog.close();
+            onOpenAutoLogin([target.id], target.email);
+          })
+        : null;
       const copyRtBtn = button("复制 RT", "button", () => copyRefreshToken(copyRtBtn));
       const webReauth = button(oauthPending ? "等待授权中…" : "重新网页授权", "button", () => startWebOAuth());
       const refresh = button("刷新凭据", "button", () => runRefresh());
       const exportOneCpa = button("导出 CPA (.json)", "button", () => exportCpa([current.id], false));
       const exportBackup = button("备份全部 RT", "text-button", () => exportAll());
       const remove = button("删除", "text-button danger", () => removeToken());
-      const actionItems = [checkBtn, quota, copyRtBtn];
+      const actionItems = [checkBtn, quota];
+      if (autoLoginBtn) actionItems.push(autoLoginBtn);
+      actionItems.push(copyRtBtn);
       if (summary.validationUrl) {
         actionItems.push(button("打开官方验证链接", "button", () => openValidationUrl()));
       }
@@ -340,6 +378,7 @@
       byId("rt-token").value = "";
       byId("rt-client-id").value = "";
       byId("rt-client-secret").value = "";
+      renderPostLoginBar([]);
       fillManualDefaults("antigravity");
       manualScope.hidden = !current;
       autoCreateWrap.hidden = Boolean(current);
@@ -571,6 +610,8 @@
             .map((item) => (item.email || "无邮箱") + "（" + item.reason + "）")
             .join("、"));
         }
+        await loadWorkspace();
+        renderPostLoginBar((result.saved || []).map((item) => item.accountId));
         say(parts.join("\n"), Boolean(result.mismatched?.length || result.invalid?.length));
       });
     }
@@ -619,9 +660,11 @@
           return;
         }
         byId("rt-token").value = "";
+        await loadWorkspace();
+        renderPostLoginBar([current.id]);
         say(res?.verifiedEmail
-          ? `✓ 已核验归属 ${res.verifiedEmail} 并保存，可直接「测 RT」或「拉取额度」。`
-          : "已保存。可以点「刷新凭据」验证，或直接「拉取额度」。");
+          ? `✓ 已核验归属 ${res.verifiedEmail} 并保存，可直接「测 RT」或点上方「后台自动登录」。`
+          : "已保存。可以点「刷新凭据」验证，或点上方「后台自动登录」。");
       });
     }
 
@@ -796,6 +839,20 @@
       current = null;
       say("");
       busy = false;
+      renderPostLoginBar([]);
+    });
+    postLoginRunBtn?.addEventListener("click", () => {
+      const ids = [...lastSavedRtAccountIds];
+      dialog.close();
+      if (typeof onOpenAutoLogin === "function") {
+        onOpenAutoLogin(ids, ids.length === 1 ? "刚绑定 RT 的账号" : `刚导入 RT 的 ${ids.length} 个账号`);
+      }
+    });
+    postLoginAllBtn?.addEventListener("click", () => {
+      dialog.close();
+      if (typeof onOpenAutoLogin === "function") {
+        onOpenAutoLogin(null, "");
+      }
     });
     byId("rt-import-run").addEventListener("click", () => importText(byId("rt-paste").value, "粘贴内容"));
     byId("rt-file-button").addEventListener("click", () => byId("rt-file").click());

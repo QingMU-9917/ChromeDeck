@@ -279,10 +279,26 @@ function registerCustomGroupName(name) {
   }
 }
 
+function hasAccountBrowserProfile(account) {
+  try {
+    const dir = accountProfileDir(account);
+    if (!dir || !fs.existsSync(dir)) return false;
+    return (
+      fs.existsSync(path.join(dir, "Default", "Network", "Cookies")) ||
+      fs.existsSync(path.join(dir, "Default", "Cookies"))
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function handleWorkspaceData(args) {
   const s = getStore();
   const cfg = getSettingsStore().get();
-  const accounts = s.list();
+  const accounts = s.list().map((acc) => ({
+    ...acc,
+    hasBrowserProfile: hasAccountBrowserProfile(acc),
+  }));
   return {
     accounts,
     customGroups: collectCustomGroups(accounts),
@@ -3994,6 +4010,7 @@ const handlers = {
     const res = s.importCsv(String(args?.contents || ""), { returnRtCandidates: true });
     const rtCandidates = Array.isArray(res.rtCandidates) ? res.rtCandidates : [];
     let rtSaved = 0;
+    const rtSavedAccountIds = [];
     const rtMismatched = [];
     const rtInvalid = [];
     if (rtCandidates.length > 0) {
@@ -4008,7 +4025,10 @@ const handlers = {
             verifyIdentity: verifyRt,
           });
           if (r?.mismatch) rtMismatched.push(r);
-          else if (r?.saved) rtSaved += 1;
+          else if (r?.saved) {
+            rtSaved += 1;
+            if (item.accountId) rtSavedAccountIds.push(item.accountId);
+          }
         } catch (err) {
           rtInvalid.push({ email: item.email, error: String(err.message || err) });
         }
@@ -4020,6 +4040,7 @@ const handlers = {
       updated: res.updated,
       unchanged: res.unchanged,
       rtSaved,
+      rtSavedAccountIds,
       rtMismatched,
       rtInvalid,
     };
@@ -4453,6 +4474,23 @@ if (!oneInstance) {
           identityEmail: identity?.email || "",
           mismatch: Boolean(identity?.email && storeMod.canonicalEmailKey(identity.email) !== storeMod.canonicalEmailKey(account.email)),
         };
+      },
+      onLoginSuccess: async (account, info = {}) => {
+        const s = getStore();
+        try { s.recordLaunch(account.id); } catch { /* ignore */ }
+        if (info?.birthdayInterstitial) {
+          try {
+            const latest = s.get(account.id);
+            const curTags = Array.isArray(latest?.tags) ? latest.tags : [];
+            if (!curTags.includes("缺生日")) {
+              syncAccountCheckMetadata(account.id, { tags: [...curTags, "缺生日"] });
+            }
+          } catch { /* ignore */ }
+        }
+        if (window && !window.isDestroyed()) {
+          try { window.webContents.send("account-workspace:refresh"); } catch { /* ignore */ }
+        }
+        floating?.pushState();
       },
       postAuthorizeCheck: async (accountId, opts) => {
         const res = await rtCheck({ accountId, livePing: opts?.livePing !== false });

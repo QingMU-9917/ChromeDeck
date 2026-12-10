@@ -185,6 +185,10 @@
                 <span class="di-title">后台自动授权</span>
                 <span class="di-sub">屏外自动登录 + 2FA + 换取 RT</span>
               </button>
+              <button type="button" class="dropdown-item" id="batch-auto-login-button" role="menuitem">
+                <span class="di-title">后台自动登录浏览器（自带 RT 号）</span>
+                <span class="di-sub">屏外自动登录 Google 留存浏览器登录态，不改动已有 RT</span>
+              </button>
               <button type="button" class="dropdown-item" id="batch-rt-button" role="menuitem">
                 <span class="di-title">批量测 RT / 额度</span>
                 <span class="di-sub">检测验证状态、会员等级与实时额度</span>
@@ -415,6 +419,7 @@
           <span id="batch-select-count" class="batch-select-count">已勾选 0 个账号</span>
           <div class="batch-select-actions">
             <button type="button" class="mini-btn" id="sel-batch-auto-oauth">后台自动授权</button>
+            <button type="button" class="mini-btn" id="sel-batch-auto-login">后台自动登录</button>
             <button type="button" class="mini-btn" id="sel-probe-verify-method">探测验证方式</button>
             <button type="button" class="mini-btn" id="sel-queue-enqueue">加入验证队列</button>
             <button type="button" class="mini-btn" id="sel-assign-group">移入分组</button>
@@ -859,6 +864,14 @@
           </div>
         </section>
 
+        <div id="rt-post-login-bar" class="import-result-box" hidden>
+          <p id="rt-post-login-text" class="import-result-text"></p>
+          <div class="import-result-actions">
+            <button type="button" class="button primary" id="rt-post-login-run">⚡ 后台自动登录这些账号</button>
+            <button type="button" class="button" id="rt-post-login-all">打开后台自动登录面板</button>
+          </div>
+        </div>
+
         <section id="rt-manual" class="rt-section">
           <h3>手填一条</h3>
           <div class="rt-manual-grid">
@@ -1016,7 +1029,8 @@
             <p id="cards-result-text" class="import-result-text"></p>
             <div id="cards-rt-conflicts" class="rt-mismatch-panel" hidden></div>
             <div class="import-result-actions">
-              <button type="button" class="button primary" id="cards-launch-oauth-first">拉起首号独立 Chrome 授权（带小浮窗）</button>
+              <button type="button" class="button primary" id="cards-auto-login-imported">⚡ 后台自动登录刚导入账号</button>
+              <button type="button" class="button" id="cards-launch-oauth-first">拉起首号独立 Chrome 授权（带小浮窗）</button>
               <button type="button" class="button" id="cards-open-float-first">仅打开首号小浮窗</button>
             </div>
           </div>
@@ -1427,7 +1441,7 @@
       <header class="dialog-header">
         <div>
           <h2 id="ao-title">⚡ 后台批量自动授权（自动登录 + 2FA + 点击允许）</h2>
-          <p class="view-count">使用各账号独立的 ShardX / Chrome 真指纹窗口在屏外静默运行，不抢键鼠焦点；遇到人机验证码或手机/扫码验证立即自动跳过并记入待人工处理列表。</p>
+          <p id="ao-subtitle" class="view-count">使用各账号独立的 ShardX / Chrome 真指纹窗口在屏外静默运行，不抢键鼠焦点；遇到人机验证码或手机/扫码验证立即自动跳过并记入待人工处理列表。</p>
         </div>
         <div class="dialog-head-actions">
           <button type="button" class="mini-btn bg-min-btn" id="ao-bg-btn" data-bg-task="auto_oauth" hidden title="收起弹窗继续在后台执行，主界面可正常操作">后台运行</button>
@@ -1435,8 +1449,12 @@
         </div>
       </header>
       <div class="rt-body">
+        <div class="import-tabs" id="ao-mode-tabs" role="tablist" aria-label="后台运行模式">
+          <button type="button" class="import-tab is-active" data-ao-mode="oauth" role="tab" aria-selected="true">后台自动授权（登录 + 2FA 换取 RT）</button>
+          <button type="button" class="import-tab" data-ao-mode="login_only" role="tab" aria-selected="false">仅后台自动登录浏览器（留存登录态，不动 RT）</button>
+        </div>
         <div class="rt-manual-grid">
-          <label>授权目标范围
+          <label><span id="ao-scope-label">授权目标范围</span>
             <select id="ao-scope">
               <option value="unauth_all" selected>所有未授权且已保存密码的账号（推荐）</option>
               <option value="unauth_filtered">当前筛选列表中未授权的账号</option>
@@ -1471,7 +1489,7 @@
           <span id="ao-proxy-hint" class="cell-secondary"></span>
         </div>
 
-        <label class="checkbox-line">
+        <label class="checkbox-line" id="ao-auto-check-wrap">
           <input type="checkbox" id="ao-auto-check" checked>
           <span><strong>授权成功后自动检测反重力资格与额度</strong>（含 1-token 防暗封活检，跑完直接出可用清单）</span>
         </label>
@@ -1483,7 +1501,7 @@
           </div>
           <div class="totp-bar-track"><div id="ao-progress-fill" class="totp-bar-fill"></div></div>
           <div class="ao-stats-grid">
-            <div class="ao-stat ao-stat-ok"><span>授权成功</span><strong id="ao-stat-ok">0</strong></div>
+            <div class="ao-stat ao-stat-ok"><span id="ao-stat-ok-label">授权成功</span><strong id="ao-stat-ok">0</strong></div>
             <div class="ao-stat ao-stat-manual"><span>需人工接管（已跳过）</span><strong id="ao-stat-manual">0</strong></div>
             <div class="ao-stat ao-stat-fail"><span>失败</span><strong id="ao-stat-fail">0</strong></div>
             <div class="ao-stat ao-stat-left"><span>进行中 / 剩余</span><strong id="ao-stat-left">0</strong></div>
