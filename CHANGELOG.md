@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.11.1
+
+### Highlights & Fixes
+- **Antigravity 2.0+ Native Credential Switch & Hot-Switch** (`desktop/antigravity-switch.cjs`):
+  - Directly writes and readback-verifies Windows Credential Manager `gemini:antigravity` via zero-dependency Win32 `advapi32.dll` (`CredWriteW`/`CredReadW`) with 2560B size guard, synced atomically with `~/.gemini/jetski-standalone-oauth-token` (plus existing `antigravity/` & `antigravity-cli/` token files) and `%APPDATA%\Antigravity\app_storage.json` (`agy.onboarding.lastLoginUsername` to eliminate ToS prompts).
+  - **Default Hot-Switch (Zero Restart)**: While Antigravity is running, writes credentials → restarts only the `language_server` subprocess → re-asserts credentials to prevent stale writeback, keeping the main window and open chats intact (~1.5–2s reload).
+  - **Row `切号` Button + Switch-Only / Switch-and-Launch Modes**: Exposed `切号` directly on every account row (next to `打开`), with side-by-side **Switch Only (No Launch)** and **Hot-Switch / Switch & Launch** actions in the modal + 1-click right-click menu items.
+  - **Antigravity 2.0 Isolated Multi-Instance & Reverse RT Import**: Added `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` + isolated `USERPROFILE` + `--user-data-dir` multi-instance support for Antigravity 2.0+, live active-account detection from `gemini:antigravity`, and reverse RT import for both 2.0 and 1.x.
+  - **Antigravity 1.x `state.vscdb` Alignment**: Added `authStateWithContextSentinelKey`, `antigravityUnifiedStateSync.userStatus`, `cloudcode.userState`, `antigravityOnboarding`, `busy_timeout = 2000`, and stale `jetskiStateSync.agentManagerInitState` cleanup.
+- **Default Chrome Verification & System Default Browser Detection** (`desktop/default-chrome.cjs`):
+  - Detects the actual Windows `UserChoice` default browser (e.g., Edge / Chrome / Brave / ego) and warns clearly on the banner & dialog when Windows' system default browser is not Chrome (with a 1-click shortcut to Windows Default Apps settings).
+  - Added **Open Chrome to Verify** directly on the Default Chrome banner to open `myaccount.google.com` in system Chrome immediately, and excludes stale `Device Bound Sessions` / `Cookies-journal` files during login-state sync.
+
 ## v0.11.0
 
 ### New Features

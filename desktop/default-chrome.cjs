@@ -67,7 +67,61 @@ const SKIP_BASENAMES = new Set([
   "singletoncookie",
   "singletonsocket",
   "parent.lock",
+  "device bound sessions",
+  "device bound sessions-journal",
+  "cookies-journal",
 ]);
+
+function classifyDefaultBrowserProgId(progId, command = "") {
+  const id = String(progId || "").trim();
+  const cmd = String(command || "").toLowerCase();
+  if (/^ChromeHTML/i.test(id) || cmd.includes("\\google\\chrome\\application\\chrome.exe")) {
+    return { progId: id, name: "Google Chrome", isChrome: true };
+  }
+  if (/^MSEdgeHTM/i.test(id) || cmd.includes("\\msedge.exe")) {
+    return { progId: id, name: "Microsoft Edge", isChrome: false };
+  }
+  if (/^BraveHTML/i.test(id) || cmd.includes("\\brave.exe")) {
+    return { progId: id, name: "Brave", isChrome: false };
+  }
+  if (/^FirefoxURL/i.test(id) || cmd.includes("\\firefox.exe")) {
+    return { progId: id, name: "Firefox", isChrome: false };
+  }
+  if (/ego/i.test(id) || cmd.includes("\\ego.exe")) {
+    return { progId: id, name: "ego 浏览器", isChrome: false };
+  }
+  return { progId: id, name: id || "未知浏览器", isChrome: false };
+}
+
+function detectSystemDefaultBrowserWin() {
+  if (process.platform !== "win32") {
+    return { progId: "", name: "", isChrome: true };
+  }
+  try {
+    const out = execFileSync(
+      "reg.exe",
+      ["query", "HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice", "/v", "ProgId"],
+      { encoding: "utf8", windowsHide: true, timeout: 3000 },
+    );
+    const m = out.match(/ProgId\s+REG_SZ\s+(.+)/i);
+    const progId = m ? m[1].trim() : "";
+    let command = "";
+    if (progId) {
+      try {
+        const cmdOut = execFileSync(
+          "reg.exe",
+          ["query", `HKCR\\${progId}\\shell\\open\\command`, "/ve"],
+          { encoding: "utf8", windowsHide: true, timeout: 3000 },
+        );
+        const cm = cmdOut.match(/REG_(?:EXPAND_)?SZ\s+(.+)/i);
+        if (cm) command = cm[1].trim();
+      } catch { /* ignore */ }
+    }
+    return classifyDefaultBrowserProgId(progId, command);
+  } catch {
+    return { progId: "", name: "", isChrome: true };
+  }
+}
 
 function shouldCopyPath(srcPath) {
   const base = path.basename(String(srcPath || "")).toLowerCase();
@@ -217,6 +271,7 @@ function createDefaultChromeManager({
   userDataDir = "",
   listRunningPids = null,
   killPids = null,
+  detectSystemDefaultBrowser = null,
 } = {}) {
   const effectiveUserDataDir = String(userDataDir || defaultChromeUserDataDir()).trim();
   const statePath = path.join(dataDirectory, STATE_FILE);
@@ -224,6 +279,9 @@ function createDefaultChromeManager({
     ? () => listRunningPids(effectiveUserDataDir)
     : () => listDefaultChromePidsWin(effectiveUserDataDir);
   const doKillPids = typeof killPids === "function" ? killPids : killPidsWin;
+  const doDetectDefaultBrowser = typeof detectSystemDefaultBrowser === "function"
+    ? detectSystemDefaultBrowser
+    : detectSystemDefaultBrowserWin;
 
   function readState() {
     if (!fs.existsSync(statePath)) return null;
@@ -272,6 +330,7 @@ function createDefaultChromeManager({
     const originBackupPath = effectiveUserDataDir ? originBackupDirFor(effectiveUserDataDir) : "";
     const hasOriginBackup = Boolean(originBackupPath && fs.existsSync(originBackupPath));
     const runningPids = effectiveUserDataDir ? findPids() : [];
+    const systemDefaultBrowser = doDetectDefaultBrowser();
     return {
       available: Boolean(effectiveUserDataDir),
       active: Boolean(st?.activeAccountId),
@@ -284,6 +343,7 @@ function createDefaultChromeManager({
       originBackupPath,
       hasOriginBackup,
       defaultChromeRunning: runningPids.length > 0,
+      systemDefaultBrowser,
     };
   }
 
@@ -410,6 +470,8 @@ module.exports = {
   defaultChromeUserDataDir,
   originBackupDirFor,
   shouldCopyPath,
+  classifyDefaultBrowserProgId,
+  detectSystemDefaultBrowserWin,
   STATE_FILE,
   ORIGIN_SUFFIX,
 };

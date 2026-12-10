@@ -7360,7 +7360,10 @@ function openRowContextMenu(clientX, clientY, account) {
   );
   if (!state.minimalMode) {
     addItem("▶ 仅切号 Antigravity（不启动）", () => runAntigravitySwitchDirect(account, "auto", true, { launch: false }));
-    addItem("▶ 切号并启动 Antigravity", () => runAntigravitySwitchDirect(account, "auto", true, { launch: true }));
+    addItem(
+      state.antigravityEnv?.supportsHotSwitch ? "⚡ 无感热切 Antigravity（不关主窗口）" : "▶ 切号并启动 Antigravity",
+      () => runAntigravitySwitchDirect(account, "auto", true, { launch: true }),
+    );
     addItem("⚙ 切号策略 / 独立多开…", () => openAntigravitySwitchDialog(account));
     if (state.antigravityEnv?.supportsMultiInstance && hasRt) {
       addItem("▶ 独立多开 Antigravity 实例", () => runAntigravitySwitchDirect(account, "multi_instance", true, { launch: true }));
@@ -7895,8 +7898,13 @@ function renderDefaultChromeBanner() {
     banner.hidden = true;
     return;
   }
+  const sysDef = dc.systemDefaultBrowser || { isChrome: true, name: "" };
+  const setDefBtn = byId("dcb-set-default-app");
+  if (setDefBtn) setDefBtn.hidden = Boolean(sysDef.isChrome);
   byId("dcb-text").textContent = `★ 默认 Chrome 已接管：${dc.activeEmail || dc.activeAccountId}`;
-  byId("dcb-sub").textContent = `原系统默认 Chrome 数据已原子备份至 ${dc.originBackupPath || "兄弟目录"}，随时可一键无损恢复。`;
+  byId("dcb-sub").textContent = !sysDef.isChrome && sysDef.name
+    ? `⚠ 当前 Windows 系统默认浏览器是 ${sysDef.name}（非 Chrome），外部链接仍会用 ${sysDef.name} 打开；可点「打开 Chrome 验证」或「设为系统默认应用」。`
+    : `原系统默认 Chrome 数据已原子备份至 ${dc.originBackupPath || "兄弟目录"}，可点「打开 Chrome 验证」查看登录态或随时无损恢复。`;
   banner.hidden = false;
 }
 
@@ -7907,12 +7915,17 @@ async function activateDefaultChromeFor(account) {
     return;
   }
   const hasPrev = Boolean(state.defaultChrome?.active && state.defaultChrome.activeAccountId !== account.id);
+  const sysDef = state.defaultChrome?.systemDefaultBrowser;
+  const defWarn = sysDef && !sysDef.isChrome && sysDef.name
+    ? `\n⚠ 提示：你当前的 Windows 系统默认浏览器为「${sysDef.name}」（非 Chrome），此操作切换的是 Google Chrome 默认数据；切换后请点顶部「打开 Chrome 验证」或在 Windows 默认应用里将 Chrome 设为默认。`
+    : "";
   const ok = await appConfirm(
     `将 ${account.email} 的隔离登录态热切为系统默认 Chrome 数据吗？\n\n`
     + (hasPrev
       ? `当前默认 Chrome 为 ${state.defaultChrome.activeEmail}；原系统备份绝对保留不动。\n`
       : "首次切换会将原系统默认 Chrome 数据原子重命名备份，绝不覆盖丢失。\n")
-    + "若系统默认 Chrome 正在运行，将先安全关闭系统默认 Chrome（不影响其他隔离账号窗口）。",
+    + "若系统默认 Chrome 正在运行，将先安全关闭系统默认 Chrome（不影响其他隔离账号窗口）。"
+    + defWarn,
     { title: "设为系统默认 Chrome 数据", confirmText: "立即切换" },
   );
   if (!ok) return;
@@ -7925,7 +7938,11 @@ async function activateDefaultChromeFor(account) {
     });
     state.defaultChrome = res.status || state.defaultChrome;
     await loadWorkspace();
-    message(`✓ 默认 Chrome 已切换为 ${account.email}（同步 ${res.filesCopied || 0} 个登录态文件）。`);
+    const afterDef = state.defaultChrome?.systemDefaultBrowser;
+    const extraHint = afterDef && !afterDef.isChrome && afterDef.name
+      ? `（注意：Windows 系统默认浏览器当前为 ${afterDef.name}，可点顶部「打开 Chrome 验证」）`
+      : "（可点顶部「打开 Chrome 验证」直达 Google 账号页）";
+    message(`✓ 默认 Chrome 已切换为 ${account.email}（同步 ${res.filesCopied || 0} 个登录态文件）${extraHint}`);
   } catch (err) {
     message("切换默认 Chrome 失败：" + String(err.message || err), true);
   }
@@ -7957,6 +7974,21 @@ async function restoreDefaultChrome(writeBackCurrent = false) {
   }
 }
 
+byId("dcb-open-verify")?.addEventListener("click", async () => {
+  try {
+    await invoke("default_chrome_open_verify", { url: "https://myaccount.google.com/" });
+    message("已使用系统默认 Chrome 打开 Google 账号页验证登录态。");
+  } catch (err) {
+    message(String(err.message || err), true);
+  }
+});
+byId("dcb-set-default-app")?.addEventListener("click", async () => {
+  try {
+    await invoke("open_system_default_apps", {});
+  } catch (err) {
+    message(String(err.message || err), true);
+  }
+});
 byId("dcb-restore-writeback")?.addEventListener("click", () => restoreDefaultChrome(true));
 byId("dcb-restore-plain")?.addEventListener("click", () => restoreDefaultChrome(false));
 byId("set-default-chrome-from-detail")?.addEventListener("click", () => {
@@ -8116,11 +8148,13 @@ function renderAntigravitySettingsStatus(env) {
   const el = byId("set-ag-status");
   if (!el) return;
   if (!env || env.mode === "not_installed") {
-    el.textContent = "未自动检测到 Antigravity.exe（可手动选择路径，或直接使用默认 Chrome 热切）。";
+    el.textContent = "未自动检测到 Antigravity.exe（可手动选择路径）。";
   } else if (env.mode === "vscdb_1x") {
     el.textContent = `✓ 已检测到 Antigravity 1.x（支持 RT 静默直写切号 & 独立多开）${env.activeEmail ? ` · 当前：${env.activeEmail}` : ""}`;
   } else {
-    el.textContent = `✓ 已检测到 Antigravity 2.0 桌面版（将自动联动默认 Chrome 热切秒登）· ${env.exePath}`;
+    const ver = env.exeVersion ? ` v${env.exeVersion}` : " 2.0+";
+    const hot = env.supportsHotSwitch ? " · 支持无感热切" : "";
+    el.textContent = `✓ 已检测到 Antigravity${ver}（系统凭据直写${hot}${env.supportsMultiInstance ? " · 支持独立多开" : ""}）${env.activeEmail ? ` · 当前：${env.activeEmail}` : ""}`;
   }
 }
 
@@ -8151,20 +8185,28 @@ async function openAntigravitySwitchDialog(account) {
   } catch { /* use cached */ }
   const env = state.antigravityEnv || {};
   const card = byId("ag-switch-env-card");
-  if (env.mode === "vscdb_1x") {
-    card.textContent = `✓ 检测到 Antigravity 1.x（state.vscdb 就绪）：支持刷最新 AT 后零登录直写切号，也支持独立目录多开。${env.activeEmail ? `当前激活：${env.activeEmail}` : ""}`;
+  if (env.mode === "system_credential_2x") {
+    const verText = env.exeVersion ? `v${env.exeVersion}` : "2.0+";
+    const hotText = env.running
+      ? (env.supportsHotSwitch ? " · 运行中（支持无感热切，不关主窗口）" : " · 运行中")
+      : " · 当前未运行";
+    card.textContent = `✓ 检测到 Antigravity ${verText}（Windows 凭据管理器 gemini:antigravity）${hotText}${env.activeEmail ? ` · 当前激活：${env.activeEmail}` : ""}`;
     card.classList.remove("is-missing");
-  } else if (env.mode === "v2_desktop") {
-    card.textContent = `✓ 检测到 Antigravity 2.0 桌面版（${env.exePath}）：智能模式将自动把 ${account.email} 设为默认 Chrome 数据并启动 Antigravity，点「通过 Google 继续」即自动登录。`;
+  } else if (env.mode === "vscdb_1x") {
+    card.textContent = `✓ 检测到 Antigravity 1.x（state.vscdb 就绪）：支持刷最新 AT 后零登录直写切号与独立多开。${env.activeEmail ? `当前激活：${env.activeEmail}` : ""}`;
     card.classList.remove("is-missing");
   } else {
-    card.textContent = "⚠ 未检测到本机 Antigravity.exe：可在「全局设置 → 5」指定路径，或直接选择 2.0 模式仅切换默认 Chrome 数据。";
+    card.textContent = "⚠ 未检测到本机 Antigravity 安装：可在「全局设置 → 5」指定 Antigravity.exe 路径，或先确保该账号已保存 RT。";
     card.classList.add("is-missing");
+  }
+  const runBtn = byId("ag-switch-run");
+  if (runBtn) {
+    runBtn.textContent = env.running && env.supportsHotSwitch ? "⚡ 无感热切" : "切换并启动";
   }
   let savedStrategy = "auto";
   try {
     const prev = localStorage.getItem("cdeck_ag_strategy");
-    if (["auto", "vscdb_inject", "multi_instance", "default_chrome_launch"].includes(prev)) {
+    if (["auto", "hot_switch", "full_restart", "multi_instance", "default_chrome_launch"].includes(prev)) {
       savedStrategy = prev;
     }
   } catch { /* ignore */ }
@@ -8173,9 +8215,12 @@ async function openAntigravitySwitchDialog(account) {
 }
 
 async function runAntigravitySwitchDirect(account, strategy = "auto", forceClose = true, { launch = true } = {}) {
-  message(launch
-    ? `正在为 ${account.email} 切号并启动 Antigravity…`
-    : `正在为 ${account.email} 执行仅切号（不启动）…`);
+  const isHotCandidate = launch && (strategy === "hot_switch" || (strategy === "auto" && state.antigravityEnv?.supportsHotSwitch));
+  message(!launch
+    ? `正在为 ${account.email} 写入 Antigravity 凭据（仅切换不启动）…`
+    : (isHotCandidate
+      ? `正在为 ${account.email} 执行无感热切（不关闭 Antigravity 主窗口）…`
+      : `正在为 ${account.email} 切号并启动 Antigravity…`));
   try {
     const res = await invoke("antigravity_switch", {
       accountId: account.id,
@@ -8185,21 +8230,32 @@ async function runAntigravitySwitchDirect(account, strategy = "auto", forceClose
     });
     state.antigravityEnv = res.env || state.antigravityEnv;
     await loadWorkspace();
-    const labelMapLaunch = {
-      vscdb_inject: "1.x 直写 RT 静默切号并启动",
-      multi_instance: "1.x 独立多实例启动",
-      default_chrome_launch: "2.0 联动默认 Chrome 切号并启动",
-    };
-    const labelMapOnly = {
-      vscdb_inject: "1.x 直写 RT 仅切号（未启动，下次打开即生效）",
-      multi_instance: "1.x 独立多开目录凭据写入（未启动）",
-      default_chrome_launch: "2.0 默认 Chrome 数据切换（未启动 Antigravity）",
-    };
-    const map = launch ? labelMapLaunch : labelMapOnly;
-    message(`✓ 已完成 ${account.email} 的 ${map[res.strategy] || res.strategy}！`);
+    if (res.hotSwitched) {
+      const lsCnt = Array.isArray(res.killedLanguageServerPids) ? res.killedLanguageServerPids.length : 1;
+      message(`✓ 已为 ${account.email} 完成无感热切（重启 ${lsCnt} 个语言服务，主窗口保留，约 2 秒内自动重载新号）！`);
+    } else if (!launch) {
+      const onlyMap = {
+        system_credential: "已写入 Windows 凭据管理器 + 回退文件 + app_storage（未启动，下次打开自动生效）",
+        vscdb_inject: "已直写 state.vscdb 凭据（未启动，下次打开即生效）",
+        full_restart: "已写入新账号凭据（未重启启动）",
+        multi_instance: "已为该账号准备好独立多开目录凭据（未启动）",
+        default_chrome_launch: "已切换默认 Chrome 数据（未启动 Antigravity）",
+      };
+      message(`✓ ${account.email} 仅切换完成：${onlyMap[res.strategy] || "凭据已同步"}！`);
+    } else {
+      const launchMap = {
+        system_credential: "2.0 系统凭据切号并启动",
+        full_restart: "完整重启切号并启动",
+        vscdb_inject: "1.x 直写 state.vscdb 切号并启动",
+        multi_instance: "独立多开实例启动",
+        default_chrome_launch: "联动默认 Chrome 切号并启动",
+        hot_switch: "切号并启动",
+      };
+      message(`✓ 已完成 ${account.email} 的 ${launchMap[res.strategy] || res.strategy}！`);
+    }
     return res;
   } catch (err) {
-    message((launch ? "切号启动失败：" : "仅切号失败：") + String(err.message || err), true);
+    message((launch ? "切号失败：" : "仅切换失败：") + String(err.message || err), true);
     throw err;
   }
 }

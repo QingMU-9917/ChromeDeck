@@ -2846,7 +2846,13 @@ test("v0.11.0 wave3: antigravity-switch 纯 Node Protobuf 编解码、state.vscd
       dataDirectory: dataDir,
       getCustomExePath: () => fakeExe,
       vscdbPathOverride: vscdb,
+      homeDirOverride: path.join(root, "home"),
+      appDataDirOverride: path.join(root, "appdata"),
+      exeVersionOverride: "1.18.0",
+      readSystemCredential: () => null,
+      writeSystemCredential: () => ({ bytes: 128 }),
       listPids: () => [],
+      listLanguageServerPids: () => [],
       killApp: () => {},
       launchExe: (exe, args) => { launches.push({ exe, args }); return { pid: 9001 }; },
     });
@@ -2892,6 +2898,146 @@ test("v0.11.0 wave3: antigravity-switch 纯 Node Protobuf 编解码、state.vscd
     assert.equal(swOnly.launchedPid, 0);
     assert.equal(launches.length, 2, "仅切换不启动不应额外调用 launchExe");
     assert.equal(agMod.readAuthFromVscdb(vscdb).email, "switch-only@example.com");
+
+    // 验证 1.x vscdb 补齐了 authStateWithContextSentinelKey / userStatus / onboarding
+    const { DatabaseSync } = require("node:sqlite");
+    const checkDb = new DatabaseSync(vscdb, { readOnly: true });
+    const rawTopic = checkDb.prepare("SELECT value FROM ItemTable WHERE key = ?").get(agMod.OAUTH_TOPIC_KEY).value;
+    assert.ok(Buffer.from(rawTopic, "base64").toString("utf8").includes(agMod.AUTH_STATE_SENTINEL_KEY));
+    assert.equal(checkDb.prepare("SELECT value FROM ItemTable WHERE key = ?").get("antigravityOnboarding").value, "true");
+    assert.equal(checkDb.prepare("SELECT value FROM ItemTable WHERE key = ?").get("agy.onboarding.lastLoginUsername").value, "switch-only@example.com");
+    checkDb.close();
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("v0.11.1: Antigravity 2.0 系统凭据直写、无感热切、2.0 独立多开、反向读 RT 与默认浏览器探测", () => {
+  const agMod = require("./antigravity-switch.cjs");
+  const dcMod = require("./default-chrome.cjs");
+  const root = tempDir();
+  try {
+    // 1) Payload 构造、超 2560B 自动省略 id_token、以及 go-keyring-base64 解析
+    const expSec = Math.floor(Date.now() / 1000) + 3599;
+    const hugeIdToken = "eyJ" + "x".repeat(3000);
+    const trimmedPayload = agMod.buildSystemCredentialPayload({
+      email: "User2@Gmail.com",
+      accessToken: "ya29.test_at",
+      refreshToken: "1//0f_test_rt",
+      expiresAtSec: expSec,
+      idToken: hugeIdToken,
+    });
+    assert.ok(Buffer.byteLength(trimmedPayload, "utf8") <= agMod.CRED_MAX_BYTES, "超过 2560B 时应自动省略 id_token");
+    const parsedCred = agMod.parseSystemCredentialPayload("go-keyring-base64:" + Buffer.from(trimmedPayload, "utf8").toString("base64"));
+    assert.equal(parsedCred.email, "user2@gmail.com");
+    assert.equal(parsedCred.refreshToken, "1//0f_test_rt");
+    assert.equal(parsedCred.accessToken, "ya29.test_at");
+
+    // 2) Antigravity 2.0 模拟环境（含 app_storage.json + antigravity-cli 目录 + 运行中 language_server）
+    const dataDir = path.join(root, "data");
+    const homeDir = path.join(root, "home");
+    const appDataDir = path.join(root, "appdata");
+    const fakeExe = path.join(root, "Programs", "Antigravity", "Antigravity.exe");
+    fs.mkdirSync(path.dirname(fakeExe), { recursive: true });
+    fs.writeFileSync(fakeExe, "MZ");
+    fs.mkdirSync(path.join(homeDir, ".gemini", "antigravity-cli"), { recursive: true });
+    fs.mkdirSync(path.join(appDataDir, "Antigravity"), { recursive: true });
+    const appStoragePath = path.join(appDataDir, "Antigravity", "app_storage.json");
+    fs.writeFileSync(appStoragePath, JSON.stringify({ existingKey: "keep-me", "agy.onboarding.lastLoginUsername": "old@gmail.com" }));
+
+    let memCred = null;
+    let credWrites = 0;
+    let appKills = 0;
+    const lsKills = [];
+    const launches = [];
+    const switcher = agMod.createAntigravitySwitcher({
+      dataDirectory: dataDir,
+      getCustomExePath: () => fakeExe,
+      vscdbPathOverride: path.join(root, "nonexistent.vscdb"),
+      homeDirOverride: homeDir,
+      appDataDirOverride: appDataDir,
+      exeVersionOverride: "2.39.0.0",
+      fileStorageSupportedOverride: true,
+      readSystemCredential: () => memCred,
+      writeSystemCredential: (p) => { memCred = p; credWrites += 1; return { bytes: Buffer.byteLength(p, "utf8") }; },
+      listPids: () => [40428],
+      listLanguageServerPids: () => [12048],
+      killLanguageServerPids: (pids) => { lsKills.push(...pids); return pids; },
+      killApp: () => { appKills += 1; },
+      launchExe: (exe, args, opts) => { launches.push({ exe, args, opts }); return { pid: 7777 }; },
+    });
+
+    const env0 = switcher.detectEnvironment();
+    assert.equal(env0.mode, "system_credential_2x");
+    assert.equal(env0.supportsDirectSwitch, true);
+    assert.equal(env0.supportsHotSwitch, true);
+    assert.equal(env0.supportsMultiInstance, true);
+    assert.equal(env0.activeEmail, "old@gmail.com");
+
+    // 3) 仅切换不启动（launch: false）：写入 WinCred + 回退文件 + app_storage，不杀进程不拉起
+    const rOnly = switcher.switchAndLaunch({
+      account: { id: "u-only", email: "only@gmail.com" },
+      accessToken: "ya29.only",
+      refreshToken: "1//0f_only_rt",
+      expiresAtSec: expSec,
+      strategy: "auto",
+      launch: false,
+    });
+    assert.equal(rOnly.strategy, "system_credential");
+    assert.equal(rOnly.hotSwitched, false);
+    assert.equal(rOnly.launched, false);
+    assert.equal(credWrites, 1);
+    assert.equal(lsKills.length, 0);
+    assert.equal(appKills, 0);
+    assert.equal(launches.length, 0);
+    assert.ok(fs.existsSync(path.join(homeDir, ".gemini", agMod.DESKTOP_FALLBACK_FILE)));
+    assert.ok(fs.existsSync(path.join(homeDir, ".gemini", "antigravity-cli", "antigravity-oauth-token")));
+    const as1 = JSON.parse(fs.readFileSync(appStoragePath, "utf8"));
+    assert.equal(as1.existingKey, "keep-me");
+    assert.equal(as1["agy.onboarding.lastLoginUsername"], "only@gmail.com");
+    assert.equal(as1["agy.onboarding.lastLoginIsGcpTos"], "false");
+
+    // 4) 默认无感热切（auto + 运行中 + launch: true）：写凭据 → 仅杀 language_server → 补写一次防回写，绝不杀主窗口
+    const rHot = switcher.switchAndLaunch({
+      account: { id: "u-hot", email: "hot@gmail.com" },
+      accessToken: "ya29.hot",
+      refreshToken: "1//0f_hot_rt",
+      expiresAtSec: expSec,
+      strategy: "auto",
+      launch: true,
+    });
+    assert.equal(rHot.strategy, "hot_switch");
+    assert.equal(rHot.hotSwitched, true);
+    assert.deepEqual(rHot.killedLanguageServerPids, [12048]);
+    assert.equal(appKills, 0, "无感热切绝不能关闭 Antigravity 主窗口");
+    assert.equal(launches.length, 0, "无感热切由 supervisor 自动重启子进程，不重复拉起主程序");
+    assert.equal(credWrites, 3, "热切前后各写一次（共 1 + 2 = 3 次）防旧子进程回写");
+
+    // 5) 2.0 反向读取当前账号 RT
+    const curAuth = switcher.readCurrentAuth();
+    assert.equal(curAuth.email, "hot@gmail.com");
+    assert.equal(curAuth.refreshToken, "1//0f_hot_rt");
+
+    // 6) 2.0 真正独立多开（AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 + 独立 USERPROFILE + --user-data-dir）
+    const rMulti = switcher.switchAndLaunch({
+      account: { id: "u-iso", email: "iso@gmail.com" },
+      accessToken: "ya29.iso",
+      refreshToken: "1//0f_iso_rt",
+      expiresAtSec: expSec,
+      strategy: "multi_instance",
+      launch: true,
+    });
+    assert.equal(rMulti.launched, true);
+    assert.equal(launches.length, 1);
+    assert.ok(launches[0].args[0].startsWith("--user-data-dir="));
+    assert.equal(launches[0].opts.envOverrides[agMod.FILE_STORAGE_ENV], "1");
+    assert.ok(fs.existsSync(path.join(launches[0].opts.envOverrides.USERPROFILE, ".gemini", agMod.DESKTOP_FALLBACK_FILE)));
+
+    // 7) 默认浏览器注册表分类 + Device Bound Sessions 过滤
+    assert.deepEqual(dcMod.classifyDefaultBrowserProgId("MSEdgeHTM"), { progId: "MSEdgeHTM", name: "Microsoft Edge", isChrome: false });
+    assert.deepEqual(dcMod.classifyDefaultBrowserProgId("ChromeHTML"), { progId: "ChromeHTML", name: "Google Chrome", isChrome: true });
+    assert.equal(dcMod.shouldCopyPath("C:\\tmp\\Device Bound Sessions"), false);
+    assert.equal(dcMod.shouldCopyPath("C:\\tmp\\Cookies"), true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

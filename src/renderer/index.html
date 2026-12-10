@@ -282,6 +282,8 @@
           <span id="dcb-sub" class="cell-secondary">原系统默认 Chrome 数据已安全原子备份，随时可 100% 无损恢复。</span>
         </div>
         <div class="dcb-actions">
+          <button type="button" class="mini-btn" id="dcb-set-default-app" hidden>设为系统默认应用</button>
+          <button type="button" class="mini-btn" id="dcb-open-verify">打开 Chrome 验证</button>
           <button type="button" class="mini-btn" id="dcb-restore-writeback">写回并恢复原默认 Chrome</button>
           <button type="button" class="mini-btn primary-mini" id="dcb-restore-plain">恢复原默认 Chrome</button>
         </div>
@@ -2249,15 +2251,16 @@
         <section class="rt-section">
           <label>切换 / 启动策略
             <select id="ag-switch-strategy">
-              <option value="auto">智能推荐（1.x 直写 RT 静默切号 / 2.0 联动默认 Chrome）</option>
-              <option value="vscdb_inject">Antigravity 1.x · 刷 RT 直写 state.vscdb 切号</option>
-              <option value="multi_instance">Antigravity 1.x · 独立数据目录多开实例（不关闭现有窗口）</option>
-              <option value="default_chrome_launch">Antigravity 2.0 · 联动默认 Chrome 热切数据</option>
+              <option value="auto">智能推荐（运行中默认无感热切 / 未运行直写凭据并启动）</option>
+              <option value="hot_switch">无感热切（不关主窗口，仅重启后台语言服务立即生效）</option>
+              <option value="full_restart">完整重启切号（先关 Antigravity → 写凭据 → 重新启动）</option>
+              <option value="multi_instance">独立多开实例（2.0 独立凭据 / 1.x 独立目录，互不串号）</option>
+              <option value="default_chrome_launch">兼容回退 · 仅同步默认 Chrome 数据并启动</option>
             </select>
           </label>
           <label class="checkbox-line">
             <input type="checkbox" id="ag-switch-force-close" checked>
-            <span>切换前自动安全关闭正在运行的 Antigravity / 默认 Chrome 进程（多开模式除外）</span>
+            <span>完整重启 / 联动默认 Chrome 时允许自动安全关闭旧进程（无感热切与多开模式不会关闭主窗口）</span>
           </label>
         </section>
       </div>

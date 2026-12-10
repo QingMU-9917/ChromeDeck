@@ -817,6 +817,7 @@ async function refreshAccessToken(record, fetchImpl) {
     expiresAt: new Date(Date.now() + lifetime * 1000).toISOString(),
     scope: data.scope || record.scope || "",
     tokenType: data.token_type || "Bearer",
+    idToken: String(data.id_token || ""),
   };
 }
 

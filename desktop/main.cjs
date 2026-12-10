@@ -2917,6 +2917,7 @@ async function rtEnsureToken(accountId, fetchImpl) {
       accessToken: token.accessToken,
       expiresAt: token.expiresAt,
       scope: token.scope || record.scope,
+      idToken: token.idToken || record.idToken || "",
       lastRefreshAt: new Date().toISOString(),
       lastError: "",
       lastErrorAt: "",
@@ -4326,6 +4327,29 @@ const handlers = {
     }
     return res;
   },
+  default_chrome_open_verify: async (args) => {
+    const customChrome = getSettingsStore().get().chromePath || "";
+    const chromeExe = browser.findChrome(customChrome);
+    if (!chromeExe) {
+      throw new Error("未找到本机 Google Chrome 安装路径，请在全局设置里配置 Chrome 路径。");
+    }
+    const targetUrl = String(args?.url || "https://myaccount.google.com/").trim() || "https://myaccount.google.com/";
+    const { spawn } = require("node:child_process");
+    const child = spawn(chromeExe, [targetUrl], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: false,
+    });
+    child.unref();
+    return { ok: true, chromeExe, url: targetUrl, pid: child.pid || 0 };
+  },
+  open_system_default_apps: async () => {
+    if (process.platform === "win32") {
+      await shell.openExternal("ms-settings:defaultapps");
+      return { ok: true };
+    }
+    return { ok: false };
+  },
   antigravity_detect: async () => getAntigravitySwitcher().detectEnvironment(),
   antigravity_pick_exe: async () => {
     const pick = await dialog.showOpenDialog(window || null, {
@@ -4345,23 +4369,27 @@ const handlers = {
     const switcher = getAntigravitySwitcher();
     const env = switcher.detectEnvironment();
     const reqStrategy = String(args?.strategy || "auto");
-    const willInject = reqStrategy === "vscdb_inject"
-      || reqStrategy === "multi_instance"
-      || (reqStrategy === "auto" && env.vscdbPath);
+    const willInject = reqStrategy !== "default_chrome_launch"
+      && (reqStrategy !== "auto" || env.supportsDirectSwitch);
 
     let accessToken = "";
     let refreshToken = "";
     let expiresAtSec = 0;
+    let idToken = "";
+    let projectId = "";
 
     if (willInject) {
       const rec = getVault().get(accountId);
       if (rec?.refreshToken) {
         refreshToken = rec.refreshToken;
+        projectId = rec.projectId || "";
         try {
           const doFetch = await transportForAccount(accountId);
           const ensured = await rtEnsureToken(accountId, doFetch);
           accessToken = ensured.record.accessToken || "";
           expiresAtSec = ensured.record.expiresAt ? Math.floor(Date.parse(ensured.record.expiresAt) / 1000) : 0;
+          idToken = ensured.record.idToken || "";
+          if (!projectId && ensured.record.projectId) projectId = ensured.record.projectId;
         } catch (err) {
           if (rec.accessToken) {
             accessToken = rec.accessToken;
@@ -4380,6 +4408,8 @@ const handlers = {
       accessToken,
       refreshToken,
       expiresAtSec,
+      idToken,
+      projectId,
       sourceProfileDir: accountProfileDir(account),
       strategy: reqStrategy,
       forceClose: args?.forceClose !== false,
