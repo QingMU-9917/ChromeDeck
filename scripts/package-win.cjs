@@ -87,14 +87,15 @@ if (fs.existsSync(path.join(root, "lib"))) {
   });
 }
 fs.cpSync(path.join(root, "src", "renderer"), path.join(appDir, "src", "renderer"), { recursive: true });
-if (fs.existsSync(path.join(root, "extensions"))) {
-  fs.cpSync(path.join(root, "extensions"), path.join(appDir, "extensions"), { recursive: true });
-}
+// 注意：开源版发布包绝不内嵌任何第三方 extensions/（用户按需通过「设置 → 扩展管理」外部安装到 data/extensions/）
 fs.copyFileSync(path.join(root, "LICENSE"), path.join(output, "LICENSE"));
 if (fs.existsSync(path.join(root, "THIRD_PARTY_NOTICES.md"))) {
   fs.copyFileSync(path.join(root, "THIRD_PARTY_NOTICES.md"), path.join(output, "THIRD_PARTY_NOTICES.md"));
 }
 fs.copyFileSync(path.join(root, "README.md"), path.join(output, "README.md"));
+if (fs.existsSync(path.join(root, "README_zh.md"))) {
+  fs.copyFileSync(path.join(root, "README_zh.md"), path.join(output, "README_zh.md"));
+}
 if (fs.existsSync(path.join(root, "assets", "app.ico"))) {
   fs.copyFileSync(path.join(root, "assets", "app.ico"), path.join(output, "app.ico"));
 }
