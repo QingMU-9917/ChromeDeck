@@ -1294,6 +1294,7 @@ textarea { resize: vertical; }
   display: flex !important; flex-direction: row !important; align-items: flex-start; gap: 8px;
   font-size: 12px; font-weight: 500 !important; color: var(--ink); cursor: pointer; margin-top: 4px;
 }
+.checkbox-line[hidden] { display: none !important; }
 .checkbox-line input[type="checkbox"] {
   width: 15px !important; height: 15px !important; min-height: 0 !important;
   margin-top: 2px; accent-color: var(--accent); flex: none;

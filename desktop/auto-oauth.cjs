@@ -45,11 +45,11 @@ const TOTP_URL_RE = /challenge\/totp/i;
 const RECOVERY_URL_RE = /challenge\/kpe/i;
 const PASSWORD_URL_RE = /challenge\/pwd|signin\/(v2\/|v3\/)?sl\/pwd/i;
 const EMAIL_URL_RE = /signin\/(v2\/|v3\/)?identifier|ServiceLogin|AddSession/i;
-const SPEEDBUMP_URL_RE = /speedbump\/(gaplustos|changepassword|passkey)|passkeyenrollment|gds\.google\.com|signin\/newfeatures|interstitials/i;
+const SPEEDBUMP_URL_RE = /speedbump\/(gaplustos|changepassword|passkey)|passkeyenrollment|gds\.google\.com|signin\/newfeatures|interstitials|verification\/selfie\/precollection/i;
 
 const NEXT_BTN_RE = /^(下一步|Next|次へ|繼續|继续|Continue)$/i;
 const CONSENT_APPROVE_BTN_RE = /^(继续|繼續|允许|允許|登录|登入|Continue|Allow|Sign in|続行|許可|ログイン)$/i;
-const DISMISS_BTN_RE = /^(以后再说|以後再說|暂不|暫不|跳过|跳過|不用了|稍后再说|稍後再說|Not now|Skip|No thanks|Cancel|後で|スキップ|今はしない)$/i;
+const DISMISS_BTN_RE = /^(以后再说|以後再說|以后再设置|暂不|暫不|暂不设置|跳过|跳過|不用了|稍后再说|稍後再說|Not now|Maybe later|Remind me later|Skip|No,?\s*thanks|Cancel|後で|スキップ|今はしない)$/i;
 const INTERSTITIAL_ACCEPT_BTN_RE = /^(我了解|我瞭解|接受|确认|確認|继续|繼續|I understand|Accept|Confirm|Continue|同意する|続行|確認)$/i;
 const TRY_ANOTHER_WAY_RE = /试试其他方式|試試其他方式|尝试其他方式|try another way|別の方法を試す/i;
 
@@ -94,6 +94,8 @@ function allocateFreePort() {
  */
 function classifyGooglePage(snapshot, creds, stepCounts = {}, options = {}) {
   const mode = options?.mode === "login_only" ? "login_only" : "oauth";
+  const sameUrlMs = Number(options?.sameUrlMs ?? 9999);
+  const sinceLastActionMs = Number(options?.sinceLastActionMs ?? 9999);
   const url = String(snapshot?.url || "");
   const { host, pathname, hostPath } = parseAutoOAuthUrl(url);
   const bodyText = String(snapshot?.bodyText || "");
@@ -110,7 +112,7 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}, options = {}) {
 
   const count = (key) => Number(stepCounts[key] || 0);
 
-  // 0. 完成态检测：oauth 模式看本地回调；login_only 模式看已登录的 myaccount.google.com
+  // 0. 完成态检测：oauth 模式看本地回调；login_only 模式看已登录的 myaccount.google.com / gds.google.com（含登录后引导页）
   if (mode === "login_only" && host === "myaccount.google.com") {
     if (/\/interstitials\/birthday\b/i.test(pathname)) {
       return {
@@ -120,13 +122,29 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}, options = {}) {
         reason: "已成功登录浏览器（触发补填生日提示页，Cookie 登录态已保存）",
       };
     }
+    if (/\/verification\/selfie\/precollection\b/i.test(pathname) || /^\/interstitials(\/|$)/i.test(pathname)) {
+      const dismissBtn = buttons.find((b) => DISMISS_BTN_RE.test(String(b.text || "").trim()));
+      if (dismissBtn && count("post_login_skip") < 1) {
+        return {
+          action: "click_button",
+          step: "post_login_skip",
+          buttonIndex: dismissBtn.index,
+          reason: "跳过登录后自拍/引导提示页",
+        };
+      }
+      return {
+        action: "login_done",
+        code: "logged_in_post_prompt",
+        reason: "已成功登录浏览器（登录后引导页无需阻塞，Cookie 登录态已保存）",
+      };
+    }
     const isIntroPage = /^\/intro(\/|$)/i.test(pathname);
-    const isInterstitial = /^\/interstitials(\/|$)/i.test(pathname);
+    const isSetOsid = /^\/accounts\/SetOSID\b/i.test(pathname);
     const looksSignedIn =
       hasSignOutLink ||
       Boolean(signedInEmail) ||
-      (!isIntroPage && !isInterstitial && LOGGED_IN_MYACCOUNT_TEXT_RE.test(bodyText) && !LOGGED_OUT_INTRO_TEXT_RE.test(bodyText));
-    if (!isIntroPage && !isInterstitial && looksSignedIn) {
+      (!isIntroPage && !isSetOsid && LOGGED_IN_MYACCOUNT_TEXT_RE.test(bodyText) && !LOGGED_OUT_INTRO_TEXT_RE.test(bodyText));
+    if (!isIntroPage && !isSetOsid && looksSignedIn) {
       if (signedInEmail && creds?.email && canonicalEmailKey(signedInEmail) !== canonicalEmailKey(creds.email)) {
         return {
           action: "manual_required",
@@ -140,6 +158,22 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}, options = {}) {
         reason: "已登录 Google 账号并保存浏览器登录态",
       };
     }
+  }
+  if (mode === "login_only" && host === "gds.google.com") {
+    const dismissBtn = buttons.find((b) => DISMISS_BTN_RE.test(String(b.text || "").trim()));
+    if (dismissBtn && count("post_login_skip") < 1) {
+      return {
+        action: "click_button",
+        step: "post_login_skip",
+        buttonIndex: dismissBtn.index,
+        reason: "跳过登录后账号安全引导页",
+      };
+    }
+    return {
+      action: "login_done",
+      code: "logged_in_post_prompt",
+      reason: "已成功登录浏览器（跳过安全提示页，Cookie 登录态已保存）",
+    };
   }
   if (mode === "oauth" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/(oauth-callback|callback)/i.test(url)) {
     return { action: "wait_callback", reason: "已回跳本地回调地址，等待换取 RT…" };
@@ -209,6 +243,12 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}, options = {}) {
 
   // 5. 校验方式选择页（/challenge/selection）：优先自动选 TOTP 或辅助邮箱，都没有则跳过
   if (SELECTION_URL_RE.test(pathname)) {
+    if ((count("select_totp") >= 1 || count("select_recovery") >= 1) && sinceLastActionMs < 8000) {
+      return { action: "wait", reason: "已点选 2FA/辅邮校验方式，等待页面跳转…" };
+    }
+    if (optionsList.length === 0 && sameUrlMs < 4000) {
+      return { action: "wait", reason: "等待验证方式列表加载…" };
+    }
     if (creds?.hasTotp) {
       const totpOpt = optionsList.find((o) => TOTP_OPTION_RE.test(String(o.text || "")));
       if (totpOpt && count("select_totp") < 1) {
@@ -224,11 +264,24 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}, options = {}) {
     return { action: "manual_required", code: "unsupported_challenge", reason: "验证方式列表仅含手机/设备验证，已自动跳过" };
   }
 
-  // 6. 手机设备弹窗 / Passkey 登录页（/challenge/dp, /challenge/pk）：如果有 2FA/辅邮，尝试一次「试试其他方式」
+  // 6. 手机设备弹窗 / Passkey 登录页（/challenge/dp, /challenge/pk）：如果有 2FA/辅邮，先等按钮水合并点「试试其他方式」，点完后给足跳转窗口
   if (DEVICE_PROMPT_URL_RE.test(pathname)) {
-    const tryOther = buttons.find((b) => TRY_ANOTHER_WAY_RE.test(String(b.text || "")));
-    if (tryOther && (creds?.hasTotp || creds?.recoveryEmail) && count("try_another_way") < 1) {
-      return { action: "click_button", step: "try_another_way", buttonIndex: tryOther.index, reason: "切换至「试试其他方式」改用 2FA/辅邮" };
+    const canFallback = Boolean(creds?.hasTotp || creds?.recoveryEmail);
+    if (count("try_another_way") >= 1 && sinceLastActionMs < 8000) {
+      return { action: "wait", reason: "已点击「试试其他方式」，等待切换至 2FA/辅邮选择页…" };
+    }
+    if (canFallback && count("try_another_way") < 1) {
+      const tryOtherBtn = buttons.find((b) => TRY_ANOTHER_WAY_RE.test(String(b.text || "")));
+      if (tryOtherBtn) {
+        return { action: "click_button", step: "try_another_way", buttonIndex: tryOtherBtn.index, reason: "切换至「试试其他方式」改用 2FA/辅邮" };
+      }
+      const tryOtherOpt = optionsList.find((o) => TRY_ANOTHER_WAY_RE.test(String(o.text || "")));
+      if (tryOtherOpt) {
+        return { action: "click_option", step: "try_another_way", optionIndex: tryOtherOpt.index, reason: "切换至「试试其他方式」改用 2FA/辅邮" };
+      }
+      if (sameUrlMs < 4000) {
+        return { action: "wait", reason: "等待「试试其他方式」按钮渲染…" };
+      }
     }
     return { action: "manual_required", code: "device_prompt", reason: "触发设备弹窗/通行密钥验证，已自动跳过" };
   }
@@ -1067,7 +1120,11 @@ function createAutoOAuthController({
           lastAction = null;
         }
 
-        const decision = classifyGooglePage(snap, creds, stepCounts, { mode: isLoginOnly ? "login_only" : "oauth" });
+        const decision = classifyGooglePage(snap, creds, stepCounts, {
+          mode: isLoginOnly ? "login_only" : "oauth",
+          sameUrlMs: Date.now() - sameUrlSince,
+          sinceLastActionMs: lastAction && lastAction.url === snap.url ? (Date.now() - lastAction.at) : 9999,
+        });
         if (decision.reason && decision.reason !== lastReason) {
           lastReason = decision.reason;
           stepEmit(decision.reason);
@@ -1075,7 +1132,7 @@ function createAutoOAuthController({
 
         if (decision.action === "login_done" && isLoginOnly) {
           loginDoneInfo = {
-            alreadyLoggedIn: Object.keys(stepCounts).length === 0,
+            alreadyLoggedIn: !stepCounts.email && !stepCounts.password && !stepCounts.totp && !stepCounts.recovery,
             birthdayInterstitial: Boolean(decision.birthdayInterstitial),
             code: decision.code || "ok",
           };

@@ -2428,6 +2428,57 @@ test("auto-oauth login_only: 后台仅登录浏览器模式（留存 Cookie 不�
     buttons: [{ index: 0, id: "submit_approve_access", text: "继续", isApproveId: true }],
   }, creds, {}, opts);
   assert.notEqual(sNoConsent.action, "click_consent");
+
+  // 7. 登录后跳到 myaccount.google.com/verification/selfie/precollection（已有登录 Cookie）：有跳过按钮先点一次，否则/点完后直接判 login_done 不再卡 85s 超时
+  const sSelfieSkip = autoOAuth.classifyGooglePage({
+    url: "https://myaccount.google.com/verification/selfie/precollection?ef=2&immf=false&hl=en",
+    bodyText: "Selfie for sign-in Add a selfie for easier sign-in",
+    inputs: [],
+    buttons: [{ index: 0, text: "Not now" }, { index: 1, text: "Continue" }],
+  }, creds, { email: 1, password: 1, totp: 1 }, opts);
+  assert.equal(sSelfieSkip.action, "click_button");
+  assert.equal(sSelfieSkip.step, "post_login_skip");
+
+  const sSelfieDone = autoOAuth.classifyGooglePage({
+    url: "https://myaccount.google.com/verification/selfie/precollection?ef=2&immf=false&hl=en",
+    bodyText: "Selfie for sign-in",
+    inputs: [],
+    buttons: [],
+  }, creds, { email: 1, password: 1, totp: 1, post_login_skip: 1 }, opts);
+  assert.equal(sSelfieDone.action, "login_done");
+  assert.equal(sSelfieDone.code, "logged_in_post_prompt");
+
+  const sGdsDone = autoOAuth.classifyGooglePage({
+    url: "https://gds.google.com/web/landing?continue=https://myaccount.google.com/",
+    bodyText: "Protect your account",
+    inputs: [],
+    buttons: [],
+  }, creds, { email: 1, password: 1 }, opts);
+  assert.equal(sGdsDone.action, "login_done");
+
+  // 8. /challenge/dp 与 /challenge/selection 切方式竞态保护：动画未渲染完先等、点完「试试其他方式」后给足 8s 跳转窗口，绝不 1.2s 误杀
+  const sDpHydrating = autoOAuth.classifyGooglePage({
+    url: "https://accounts.google.com/v3/signin/challenge/dp?TL=abc",
+    bodyText: "Check your phone",
+    inputs: [],
+    buttons: [],
+  }, creds, { email: 1, password: 1 }, { mode: "login_only", sameUrlMs: 600, sinceLastActionMs: 9999 });
+  assert.equal(sDpHydrating.action, "wait");
+
+  const sDpAfterClick = autoOAuth.classifyGooglePage({
+    url: "https://accounts.google.com/v3/signin/challenge/dp?TL=abc",
+    bodyText: "Check your phone",
+    inputs: [],
+    buttons: [{ index: 0, text: "Try another way" }],
+  }, creds, { email: 1, password: 1, try_another_way: 1 }, { mode: "login_only", sameUrlMs: 3000, sinceLastActionMs: 1500 });
+  assert.equal(sDpAfterClick.action, "wait");
+
+  const sSelAfterClick = autoOAuth.classifyGooglePage({
+    url: "https://accounts.google.com/v3/signin/challenge/selection?TL=abc",
+    bodyText: "Choose how you want to sign in",
+    options: [{ index: 0, text: "Get a verification code from the Google Authenticator app" }],
+  }, creds, { email: 1, password: 1, select_totp: 1 }, { mode: "login_only", sameUrlMs: 3000, sinceLastActionMs: 1500 });
+  assert.equal(sSelAfterClick.action, "wait");
 });
 
 
