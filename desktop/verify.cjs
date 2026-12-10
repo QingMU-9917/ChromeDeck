@@ -2,10 +2,8 @@
 
 /**
  * 反重力验证启动器：
- * 1. 自动定位可选外部扩展 google-qr-sms-helper 目录（按优先级查找：环境变量 CAW_QR_SMS_HELPER_DIR /
- *    自定义覆盖路径 → 用户目录 ~/chrome-ext/google-qr-sms-helper → 本机 Chrome 已加载扩展记录 →
- *    数据目录 <dataDir>/extensions/google-qr-sms-helper → 程序同级 extensions/google-qr-sms-helper）。
- *    注：开源仓库不随仓分发该第三方扩展，详见 README 按需外部加载指引。
+ * 1. 自动定位 google-qr-sms-helper 扩展目录（优先读取用户本机 C:\Users\<user>\chrome-ext\google-qr-sms-helper，
+ *    也兼容 Chrome 默认配置记录与内置随包副本）。
  * 2. 拉起该账号专属隔离 Chrome Profile（按需开启扩展加载通道，绝不污染系统默认浏览器），
  *    经浏览器级 CDP `Extensions.loadUnpacked` 即时加载并启用 google-qr-sms-helper，
  *    再导航至 `https://console.cloud.google.com/` 并立即断开连接（不驻留页面调试器）。
@@ -156,12 +154,42 @@ function createVerifyController({ browser }) {
     return activePorts.get(String(accountId || ""))?.port || 0;
   }
 
+  /**
+   * 验证通过后自动卸载/停用当前运行窗口里已加载的扩展，防止扩展常驻影响后续登录或付款中心访问。
+   */
+  async function disableExtension(accountId) {
+    const key = String(accountId || "");
+    const tracked = activePorts.get(key);
+    if (!tracked) return { ok: false, skipped: true, reason: "no_active_session" };
+
+    let uninstalled = false;
+    let error = "";
+    try {
+      const ver = await fetchJson(`http://127.0.0.1:${tracked.port}/json/version`, 1500);
+      if (ver?.webSocketDebuggerUrl && tracked.extensionId && tracked.extensionId !== "loaded-via-cli") {
+        await cdpSend(ver.webSocketDebuggerUrl, "Extensions.uninstall", { id: tracked.extensionId }, 4000);
+        uninstalled = true;
+      }
+    } catch (err) {
+      error = String(err?.message || err);
+    } finally {
+      activePorts.delete(key);
+    }
+
+    return {
+      ok: uninstalled,
+      uninstalled,
+      extensionId: tracked.extensionId || "",
+      error,
+    };
+  }
+
   async function verifyAntigravity({ account, profileDir, bridgeProxyUrl = "", dataDirectory = "", targetUrl = ANTIGRAVITY_VERIFY_URL, overrideExtDir = "", browserOptions = {} }) {
     if (!account?.id) throw new Error("缺少账号信息。");
     const extInfo = resolveQrSmsHelperDir({ dataDirectory, overrideDir: overrideExtDir });
     if (!extInfo) {
       throw new Error(
-        "未找到可选外部扩展 google-qr-sms-helper。开源版不内置该扩展，请按 README 指引将其解压到数据目录下的 extensions\\google-qr-sms-helper（或设置环境变量 CAW_QR_SMS_HELPER_DIR）后重试。",
+        "未找到 google-qr-sms-helper 插件目录。请确认 C:\\Users\\<用户名>\\chrome-ext\\google-qr-sms-helper 存在且包含 manifest.json。",
       );
     }
 
@@ -292,6 +320,7 @@ function createVerifyController({ browser }) {
 
   return {
     verifyAntigravity,
+    disableExtension,
     clearAccount,
     getActivePort,
   };

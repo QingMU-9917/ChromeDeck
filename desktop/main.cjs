@@ -2898,6 +2898,10 @@ function syncAccountCheckMetadata(accountId, patch) {
   }
   if (patch.subscription && !acc.subscription) nextDraft.subscription = patch.subscription;
   try { s.save(nextDraft, accountId); } catch { /* ignore */ }
+  // 账号验证通过变为 available 后，自动卸载/关闭该账号当前会话中的外部验证扩展，防止常驻污染
+  if (patch.antigravityState === "available" && verifyController?.disableExtension) {
+    Promise.resolve(verifyController.disableExtension(accountId)).catch(() => { /* ignore */ });
+  }
 }
 
 async function rtCheck(args) {
