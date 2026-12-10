@@ -2061,7 +2061,8 @@ function appendAccount(row, account) {
     row2.append(dcChip);
   }
   const activeAgEmail = String(state.antigravityEnv?.activeEmail || "").toLowerCase();
-  if (activeAgEmail && activeAgEmail === String(account.email || "").toLowerCase()) {
+  const isAgActive = Boolean(activeAgEmail && activeAgEmail === String(account.email || "").toLowerCase());
+  if (isAgActive) {
     const agActiveChip = node("span", "● 当前 AG", "chip chip-ag-active");
     agActiveChip.dataset.agOnly = "1";
     agActiveChip.title = `当前本机 Antigravity 正使用该账号（${state.antigravityEnv?.mode || ""}）`;
@@ -2315,6 +2316,14 @@ function appendAccount(row, account) {
     authBtn.title = "拉起该号独立浏览器完成 Google 登录并保存 RT（支持自动填表与小浮窗）";
     topRow.append(authBtn);
   }
+
+  const agBtn = button("切号", "act-btn act-ag" + (isAgActive ? " is-active" : ""), () => openAntigravitySwitchDialog(account));
+  agBtn.dataset.agOnly = "1";
+  agBtn.disabled = opening || closing || verifying;
+  agBtn.title = isAgActive
+    ? `当前 Antigravity 已激活 ${account.email}（点击可选择「仅切换不启动」或「切换并启动」，右键菜单可一步静默切号）`
+    : `切号 Antigravity 至 ${account.email}（支持「仅切换不启动」或「切换并启动」，右键菜单可一步静默切号）`;
+  topRow.append(agBtn);
 
   const verifyBtn = button(verifying ? "开启中" : "验证", "act-btn act-verify", () => verifyAntigravity(account));
   verifyBtn.disabled = verifying || opening || closing || !engineReady;
@@ -7350,9 +7359,11 @@ function openRowContextMenu(clientX, clientY, account) {
     { active: isDefaultChromeAcc },
   );
   if (!state.minimalMode) {
-    addItem("▶ 切号启动 Antigravity", () => openAntigravitySwitchDialog(account));
+    addItem("▶ 仅切号 Antigravity（不启动）", () => runAntigravitySwitchDirect(account, "auto", true, { launch: false }));
+    addItem("▶ 切号并启动 Antigravity", () => runAntigravitySwitchDirect(account, "auto", true, { launch: true }));
+    addItem("⚙ 切号策略 / 独立多开…", () => openAntigravitySwitchDialog(account));
     if (state.antigravityEnv?.supportsMultiInstance && hasRt) {
-      addItem("▶ 独立多开 Antigravity 实例", () => runAntigravitySwitchDirect(account, "multi_instance"));
+      addItem("▶ 独立多开 Antigravity 实例", () => runAntigravitySwitchDirect(account, "multi_instance", true, { launch: true }));
     }
   }
   addSep();
@@ -8150,31 +8161,70 @@ async function openAntigravitySwitchDialog(account) {
     card.textContent = "⚠ 未检测到本机 Antigravity.exe：可在「全局设置 → 5」指定路径，或直接选择 2.0 模式仅切换默认 Chrome 数据。";
     card.classList.add("is-missing");
   }
-  byId("ag-switch-strategy").value = "auto";
+  let savedStrategy = "auto";
+  try {
+    const prev = localStorage.getItem("cdeck_ag_strategy");
+    if (["auto", "vscdb_inject", "multi_instance", "default_chrome_launch"].includes(prev)) {
+      savedStrategy = prev;
+    }
+  } catch { /* ignore */ }
+  byId("ag-switch-strategy").value = savedStrategy;
   if (!agSwitchDialog.open) agSwitchDialog.showModal();
 }
 
-async function runAntigravitySwitchDirect(account, strategy = "auto", forceClose = true) {
-  message(`正在为 ${account.email} 切号并启动 Antigravity…`);
+async function runAntigravitySwitchDirect(account, strategy = "auto", forceClose = true, { launch = true } = {}) {
+  message(launch
+    ? `正在为 ${account.email} 切号并启动 Antigravity…`
+    : `正在为 ${account.email} 执行仅切号（不启动）…`);
   try {
     const res = await invoke("antigravity_switch", {
       accountId: account.id,
       strategy,
       forceClose,
-      launch: true,
+      launch,
     });
     state.antigravityEnv = res.env || state.antigravityEnv;
     await loadWorkspace();
-    const labelMap = {
-      vscdb_inject: "1.x 直写 RT 静默切号",
+    const labelMapLaunch = {
+      vscdb_inject: "1.x 直写 RT 静默切号并启动",
       multi_instance: "1.x 独立多实例启动",
-      default_chrome_launch: "2.0 联动默认 Chrome 启动",
+      default_chrome_launch: "2.0 联动默认 Chrome 切号并启动",
     };
-    message(`✓ 已完成 ${account.email} 的 ${labelMap[res.strategy] || res.strategy}！`);
+    const labelMapOnly = {
+      vscdb_inject: "1.x 直写 RT 仅切号（未启动，下次打开即生效）",
+      multi_instance: "1.x 独立多开目录凭据写入（未启动）",
+      default_chrome_launch: "2.0 默认 Chrome 数据切换（未启动 Antigravity）",
+    };
+    const map = launch ? labelMapLaunch : labelMapOnly;
+    message(`✓ 已完成 ${account.email} 的 ${map[res.strategy] || res.strategy}！`);
     return res;
   } catch (err) {
-    message("切号启动失败：" + String(err.message || err), true);
+    message((launch ? "切号启动失败：" : "仅切号失败：") + String(err.message || err), true);
     throw err;
+  }
+}
+
+async function executeAgSwitchModal(launch) {
+  if (!agSwitchTargetAccount) return;
+  const fb = byId("ag-switch-feedback");
+  const runBtn = byId("ag-switch-run");
+  const onlyBtn = byId("ag-switch-only");
+  const strategy = byId("ag-switch-strategy").value || "auto";
+  const forceClose = byId("ag-switch-force-close").checked;
+  try { localStorage.setItem("cdeck_ag_strategy", strategy); } catch { /* ignore */ }
+  if (runBtn) runBtn.disabled = true;
+  if (onlyBtn) onlyBtn.disabled = true;
+  fb.classList.remove("rt-error");
+  fb.textContent = launch ? "正在刷新凭据并执行切号启动…" : "正在刷新凭据并仅执行切号（不启动）…";
+  try {
+    await runAntigravitySwitchDirect(agSwitchTargetAccount, strategy, forceClose, { launch });
+    agSwitchDialog.close();
+  } catch (err) {
+    fb.classList.add("rt-error");
+    fb.textContent = String(err.message || err);
+  } finally {
+    if (runBtn) runBtn.disabled = false;
+    if (onlyBtn) onlyBtn.disabled = false;
   }
 }
 
@@ -8186,25 +8236,10 @@ byId("switch-ag-from-detail")?.addEventListener("click", () => {
   accountDialog.close();
   openAntigravitySwitchDialog(target);
 });
+byId("ag-switch-only")?.addEventListener("click", () => executeAgSwitchModal(false));
 byId("ag-switch-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!agSwitchTargetAccount) return;
-  const fb = byId("ag-switch-feedback");
-  const btn = byId("ag-switch-run");
-  const strategy = byId("ag-switch-strategy").value || "auto";
-  const forceClose = byId("ag-switch-force-close").checked;
-  btn.disabled = true;
-  fb.classList.remove("rt-error");
-  fb.textContent = "正在刷新凭据并执行切号启动…";
-  try {
-    await runAntigravitySwitchDirect(agSwitchTargetAccount, strategy, forceClose);
-    agSwitchDialog.close();
-  } catch (err) {
-    fb.classList.add("rt-error");
-    fb.textContent = String(err.message || err);
-  } finally {
-    btn.disabled = false;
-  }
+  await executeAgSwitchModal(true);
 });
 
 // 跨机加密备份 / 还原弹窗 (.cdeck)

@@ -511,7 +511,7 @@ function createAntigravitySwitcher({
         launchedPid = doLaunch(env.exePath, [])?.pid || 0;
       }
     } else if (effectiveStrategy === "multi_instance") {
-      if (!env.exePath) {
+      if (launch && !env.exePath) {
         throw new Error("未检测到 Antigravity.exe，请在全局设置里配置 Antigravity 可执行文件路径。");
       }
       if (!refreshToken) {
@@ -559,6 +559,7 @@ function createAntigravitySwitcher({
       email: account.email,
       backupPath,
       instanceDir,
+      launched: Boolean(launchedPid),
       launchedPid,
       exePath: env.exePath,
       defaultChromeResult,

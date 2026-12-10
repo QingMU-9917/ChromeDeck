@@ -826,8 +826,8 @@ table { border-collapse: collapse; width: 100%; min-width: 1080px; table-layout:
 .service-col { width: 21.5%; }
 .connection-col { width: 12%; }
 .browser-col { width: 9%; }
-.quota-col { width: 22.5%; }
-.action-col { width: 13.5%; }
+.quota-col { width: 21.5%; }
+.action-col { width: 14.5%; }
 
 thead { background: var(--thead); color: var(--muted); }
 th {
@@ -1143,11 +1143,18 @@ button.chip:hover:not(:disabled) { filter: brightness(.94); }
 }
 .act-btn:not(:disabled):hover { background: var(--surface-hover); border-color: var(--accent-border); color: var(--ink); }
 .act-btn.act-open {
-  color: var(--accent-ink); border-color: var(--accent-border); background: var(--accent-soft); padding: 0 11px;
+  color: var(--accent-ink); border-color: var(--accent-border); background: var(--accent-soft); padding: 0 9px;
 }
-.act-btn.act-auth { background: var(--accent); border-color: var(--accent); color: var(--cta-fg); }
+.act-btn.act-ag {
+  color: var(--ok-fg); border-color: var(--ok-bd); background: var(--ok-bg); padding: 0 8px;
+}
+.act-btn.act-ag:not(:disabled):hover { filter: brightness(.95); }
+.act-btn.act-ag.is-active {
+  background: var(--ok-bar); border-color: var(--ok-bar); color: #ffffff;
+}
+.act-btn.act-auth { background: var(--accent); border-color: var(--accent); color: var(--cta-fg); padding: 0 8px; }
 .act-btn.act-auth:not(:disabled):hover { background: var(--accent-strong); border-color: var(--accent-strong); }
-.act-btn.act-close { color: var(--err-fg); border-color: var(--err-bd); background: var(--err-bg); padding: 0 10px; }
+.act-btn.act-close { color: var(--err-fg); border-color: var(--err-bd); background: var(--err-bg); padding: 0 8px; }
 .act-btn.act-close:not(:disabled):hover { filter: brightness(.95); }
 .act-btn.act-verify {
   color: var(--info-fg); border-color: var(--info-bd); background: var(--info-bg); padding: 0 6px;

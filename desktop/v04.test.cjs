@@ -2876,6 +2876,22 @@ test("v0.11.0 wave3: antigravity-switch 纯 Node Protobuf 编解码、state.vscd
     assert.ok(launches[1].args[0].startsWith("--user-data-dir="));
     const instVscdb = path.join(swMulti.instanceDir, "User", "globalStorage", "state.vscdb");
     assert.equal(agMod.readAuthFromVscdb(instVscdb).refreshToken, "1//0f_multi_rt");
+    assert.equal(swMulti.launched, true);
+
+    // 4) 仅切换不启动（launch: false）：写入 state.vscdb 但不拉起 Antigravity.exe
+    const swOnly = switcher.switchAndLaunch({
+      account: { id: "uuid-3", email: "switch-only@example.com" },
+      accessToken: "ya29.only_at",
+      refreshToken: "1//0f_only_rt",
+      expiresAtSec: expSec + 60,
+      strategy: "auto",
+      launch: false,
+    });
+    assert.equal(swOnly.strategy, "vscdb_inject");
+    assert.equal(swOnly.launched, false);
+    assert.equal(swOnly.launchedPid, 0);
+    assert.equal(launches.length, 2, "仅切换不启动不应额外调用 launchExe");
+    assert.equal(agMod.readAuthFromVscdb(vscdb).email, "switch-only@example.com");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

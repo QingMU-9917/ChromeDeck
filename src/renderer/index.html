@@ -2234,12 +2234,12 @@
     </form>
   </dialog>
 
-  <!-- Antigravity 切号启动弹窗 -->
+  <!-- Antigravity 切号 / 启动弹窗 -->
   <dialog id="ag-switch-dialog" class="rt-dialog" aria-labelledby="ag-switch-title">
     <form id="ag-switch-form">
       <header class="dialog-header">
         <div>
-          <h2 id="ag-switch-title">▶ 切号启动 Antigravity</h2>
+          <h2 id="ag-switch-title">▶ 切换 / 启动 Antigravity</h2>
           <p id="ag-switch-subtitle" class="view-count"></p>
         </div>
         <button type="button" id="ag-switch-close" class="icon-button" aria-label="关闭">×</button>
@@ -2247,12 +2247,12 @@
       <div class="rt-body">
         <div id="ag-switch-env-card" class="shardx-status-card">正在检测本机 Antigravity 环境…</div>
         <section class="rt-section">
-          <label>启动 / 切号策略
+          <label>切换 / 启动策略
             <select id="ag-switch-strategy">
-              <option value="auto">智能推荐（1.x 直写 RT 静默切号 / 2.0 联动默认 Chrome 秒登）</option>
-              <option value="vscdb_inject">Antigravity 1.x · 刷 RT 直写 state.vscdb 切号启动</option>
+              <option value="auto">智能推荐（1.x 直写 RT 静默切号 / 2.0 联动默认 Chrome）</option>
+              <option value="vscdb_inject">Antigravity 1.x · 刷 RT 直写 state.vscdb 切号</option>
               <option value="multi_instance">Antigravity 1.x · 独立数据目录多开实例（不关闭现有窗口）</option>
-              <option value="default_chrome_launch">Antigravity 2.0 · 联动默认 Chrome 热切并启动</option>
+              <option value="default_chrome_launch">Antigravity 2.0 · 联动默认 Chrome 热切数据</option>
             </select>
           </label>
           <label class="checkbox-line">
@@ -2264,7 +2264,8 @@
       <footer class="dialog-actions">
         <p id="ag-switch-feedback" class="rt-feedback" role="status"></p>
         <button type="button" class="button" id="ag-switch-cancel">取消</button>
-        <button type="submit" class="button primary" id="ag-switch-run">立即切号并启动</button>
+        <button type="button" class="button" id="ag-switch-only">仅切换（不启动）</button>
+        <button type="submit" class="button primary" id="ag-switch-run">切换并启动</button>
       </footer>
     </form>
   </dialog>
