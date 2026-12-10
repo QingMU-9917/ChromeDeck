@@ -2069,3 +2069,5 @@ body.mode-minimal .kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr));
 .chip-ag-active {
   color: var(--ok-fg); background: var(--ok-bg); border-color: var(--ok-bd); font-weight: 750;
 }
+.align-end { align-self: end; }
+.mt-8 { margin-top: 8px; }
