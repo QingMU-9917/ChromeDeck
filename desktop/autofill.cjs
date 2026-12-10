@@ -12,25 +12,28 @@ const { spawn } = require("node:child_process");
 const path = require("node:path");
 const readline = require("node:readline");
 
-const CAPTCHA_URL_RE = /challenge\/(recaptcha|ipp|dp|bc|iap|az|ootp|sk|pwd_reset)|captcha|turnstile|arkoselabs|hcaptcha/i;
+const CAPTCHA_URL_RE = /challenge\/(recaptcha|ipp|dp|bc|iap|az|ootp|sk|pwd_reset)|(?:^|\/|-|_)(captcha|turnstile|arkoselabs|hcaptcha)(?:$|\/|-|_)/i;
 const CAPTCHA_TEXT_RE = /captcha|图形验证|图片验证|输入图中|人机验证|verify you are human|i'm not a robot/i;
-const SIGNIN_REJECTED_URL_RE = /accounts\.google\.com\/(?:v3\/)?signin\/rejected/i;
-const CONSENT_URL_RE = /accounts\.google\.com\/(signin\/oauth\/consent|signin\/oauth\/id)/i;
-const LOGGED_IN_URL_RE = /(myaccount\.google\.com|mail\.google\.com\/mail|console\.cloud\.google\.com)/i;
-const PAYMENTS_REAUTH_URL_RE = /payments\.google\.com\/.*\/reauthprompt\b/i;
+const SIGNIN_REJECTED_URL_RE = /accounts\.google\.com\/(?:v3\/)?signin\/rejected\b/i;
+const CONSENT_URL_RE = /accounts\.google\.com\/(signin\/oauth\/(?:v\d+\/)?(?:consent|consentsummary|firstparty\/nativeapp|id)|signin\/oauth\/legacy\/consent)/i;
+const LOGGED_IN_HOST_PATH_RE = /^(myaccount\.google\.com|mail\.google\.com\/mail|console\.cloud\.google\.com)/i;
+const PAYMENTS_REAUTH_URL_RE = /^payments\.google\.com\/.*\/reauthprompt\b/i;
 const PAYMENTS_REAUTH_BTN_RE = /^(验证是您本人|Verify\s+it(?:'|’)s\s+you|Verify)$/i;
-const PAYMENTS_DONE_URL_RE = /payments\.google\.com\/gp\/w\/(?:u\/\d+\/)?home\/(settings|paymentmethods|signup|activity|addressbook|subscriptionsandservices)\b/i;
-const GOOGLE_AUTH_HOST_RE = /accounts\.google\.com/i;
+const PAYMENTS_DONE_URL_RE = /^payments\.google\.com\/gp\/w\/(?:u\/\d+\/)?home\/(settings|paymentmethods|signup|activity|addressbook|subscriptionsandservices)\b/i;
+const GOOGLE_AUTH_HOST_RE = /^accounts\.google\.com$/i;
 
-const TOTP_URL_RE = /challenge\/totp|two[-_]?factor|2fa|mfa|otp/i;
-const TOTP_ID_RE = /totpPin|idvPin|totp|2fa|otp|mfa/i;
+const GOOGLE_TOTP_PATH_RE = /\/challenge\/totp\b/i;
+const GENERIC_TOTP_PATH_RE = /(?:^|\/|-|_)(two[-_]?factor|2fa|mfa|totp|otp)(?:$|\/|-|_)/i;
+const TOTP_ID_RE = /^(totpPin|idvPin|totp|otp|mfa|2fa)$/i;
 const TOTP_NAME_RE = /验证码|动态码|两步|身份验证器|authenticator|verification code|one[- ]time|6[- ]digit|2[- ]step|enter code|確認コード|認証コード/i;
 
-const RECOVERY_URL_RE = /challenge\/kpe/i;
+const RECOVERY_PATH_RE = /\/challenge\/kpe\b/i;
 const RECOVERY_ID_RE = /knowledge-preregistered-email|recovery/i;
 const RECOVERY_NAME_RE = /辅助邮箱|recovery email|确认.*邮箱|备用邮箱|再設定用のメールアドレス/i;
 
-const EMAIL_URL_RE = /signin\/(v2\/|v3\/)?identifier|ServiceLogin|AddSession|login|signin/i;
+const GOOGLE_EMAIL_PATH_RE = /\/signin\/(?:v2\/|v3\/)?identifier\b|\/ServiceLogin\b|\/AddSession\b/i;
+const GENERIC_EMAIL_PATH_RE = /(?:^|\/|-|_)(identifier|login|signin)(?:$|\/|-|_)/i;
+const EMAIL_STRONG_ID_RE = /^(identifierId|identifier)$/i;
 const EMAIL_ID_RE = /identifierId|email|username|login|account/i;
 const EMAIL_NAME_RE = /邮箱|邮件|电话号码|email|phone|username|账号|用户名|メールアドレス/i;
 
@@ -40,6 +43,30 @@ const PASSWORD_NAME_RE = /密码|password|passcode|パスワード/i;
 const GOOGLE_NEXT_BTN_RE = /^(下一步|Next|次へ)$/i;
 const GENERIC_SUBMIT_BTN_RE = /^(下一步|Next|次へ|登录|登入|ログイン|Sign in|Log in|Continue|继续|続行|提交|Submit|验证|Verify)$/i;
 
+/**
+ * 解析地址栏 URL 为不含 query/hash 的规范片段，避免 OAuth query 参数里的
+ * `%2Fauth` (`2Fa`)、随机 PKCE token 或 `continue=https://myaccount.google.com` 误触发页面规则。
+ * 兼容 Chrome UIA 地址栏省略 `https://` 协议头的情况。
+ */
+function parseUrlParts(rawUrl) {
+  const s = String(rawUrl || "").trim();
+  if (!s) return { host: "", pathname: "", hostPath: "" };
+  const withProto = /^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : `https://${s}`;
+  try {
+    const u = new URL(withProto);
+    const host = String(u.hostname || "").toLowerCase();
+    const pathname = String(u.pathname || "/");
+    return { host, pathname, hostPath: `${host}${pathname}` };
+  } catch {
+    const noQuery = s.split(/[?#]/)[0];
+    const clean = noQuery.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+    const slash = clean.indexOf("/");
+    const host = (slash >= 0 ? clean.slice(0, slash) : clean).toLowerCase();
+    const pathname = slash >= 0 ? clean.slice(slash) : "/";
+    return { host, pathname, hostPath: `${host}${pathname}` };
+  }
+}
+
 function isAddressBarMeta(edit) {
   const autoId = String(edit?.autoId || "");
   const name = String(edit?.name || "");
@@ -47,7 +74,15 @@ function isAddressBarMeta(edit) {
 }
 
 function classifyPageEdits(snapshot) {
-  const url = String(snapshot?.url || "");
+  const { host, pathname } = parseUrlParts(snapshot?.url);
+  const isGoogleAuth = GOOGLE_AUTH_HOST_RE.test(host);
+  const isGoogleEmailPath = isGoogleAuth && GOOGLE_EMAIL_PATH_RE.test(pathname);
+  const isTotpPath = isGoogleAuth
+    ? GOOGLE_TOTP_PATH_RE.test(pathname)
+    : GENERIC_TOTP_PATH_RE.test(pathname);
+  const isRecoveryPath = RECOVERY_PATH_RE.test(pathname);
+  const isEmailPath = isGoogleEmailPath || (!isGoogleAuth && GENERIC_EMAIL_PATH_RE.test(pathname));
+
   const edits = (Array.isArray(snapshot?.edits) ? snapshot.edits : []).filter((e) => !isAddressBarMeta(e));
 
   let pwdEdit = null;
@@ -60,23 +95,38 @@ function classifyPageEdits(snapshot) {
     const autoId = String(e.autoId || "");
     if (CAPTCHA_TEXT_RE.test(name) || CAPTCHA_TEXT_RE.test(autoId)) continue;
 
+    // 第 1 层：元素自身强语义优先（绝不被 URL 路径反向覆盖）
     const isPwd = Boolean(e.isPassword) || PASSWORD_ID_RE.test(autoId) || PASSWORD_NAME_RE.test(name);
     if (isPwd) {
       if (!pwdEdit) pwdEdit = e;
       continue;
     }
 
-    if (RECOVERY_URL_RE.test(url) || RECOVERY_ID_RE.test(autoId) || RECOVERY_NAME_RE.test(name)) {
+    if (RECOVERY_ID_RE.test(autoId) || RECOVERY_NAME_RE.test(name)) {
       if (!recoveryEdit) recoveryEdit = e;
       continue;
     }
 
-    if (TOTP_URL_RE.test(url) || TOTP_ID_RE.test(autoId) || TOTP_NAME_RE.test(name)) {
+    if (TOTP_ID_RE.test(autoId) || TOTP_NAME_RE.test(name)) {
       if (!totpEdit) totpEdit = e;
       continue;
     }
 
-    if (EMAIL_URL_RE.test(url) || EMAIL_ID_RE.test(autoId) || EMAIL_NAME_RE.test(name)) {
+    if (EMAIL_STRONG_ID_RE.test(autoId) || EMAIL_ID_RE.test(autoId) || EMAIL_NAME_RE.test(name)) {
+      if (!emailEdit) emailEdit = e;
+      continue;
+    }
+
+    // 第 2 层：元素自身无明确语义时，仅依据剥离 query 后的 URL pathname 兜底
+    if (isRecoveryPath) {
+      if (!recoveryEdit) recoveryEdit = e;
+      continue;
+    }
+    if (isTotpPath && !isGoogleEmailPath) {
+      if (!totpEdit) totpEdit = e;
+      continue;
+    }
+    if (isEmailPath) {
       if (!emailEdit) emailEdit = e;
     }
   }
@@ -85,9 +135,9 @@ function classifyPageEdits(snapshot) {
 }
 
 function findSubmitButton(snapshot) {
-  const url = String(snapshot?.url || "");
+  const { host } = parseUrlParts(snapshot?.url);
   const buttons = Array.isArray(snapshot?.buttons) ? snapshot.buttons : [];
-  const re = GOOGLE_AUTH_HOST_RE.test(url) ? GOOGLE_NEXT_BTN_RE : GENERIC_SUBMIT_BTN_RE;
+  const re = GOOGLE_AUTH_HOST_RE.test(host) ? GOOGLE_NEXT_BTN_RE : GENERIC_SUBMIT_BTN_RE;
   return buttons.find((b) => re.test(String(b?.name || "").trim())) || null;
 }
 
@@ -125,16 +175,16 @@ function detectPageAction(snapshot, creds, doneSteps = new Set()) {
     return { action: "no_window", reason: "未找到该账号正在运行的 Chrome 窗口。" };
   }
 
-  const url = String(snapshot.url || "");
+  const { hostPath, pathname } = parseUrlParts(snapshot.url);
   const title = String(snapshot.title || "");
   const rawEdits = Array.isArray(snapshot.edits) ? snapshot.edits : [];
 
-  // 1. 严格安全边界：遇到人机验证码 / 手机验证 / Google 拒绝验证立即暂停
-  if (SIGNIN_REJECTED_URL_RE.test(url)) {
+  // 1. 严格安全边界：遇到人机验证码 / 手机验证 / Google 拒绝验证立即暂停（只匹配剥离 query 的 hostPath/pathname）
+  if (SIGNIN_REJECTED_URL_RE.test(hostPath)) {
     return { action: "pause_captcha", reason: "Google 拒绝了本次身份验证（无法验证当前环境/设备），已停止自动操作，请在浏览器中手动处理。" };
   }
   if (
-    CAPTCHA_URL_RE.test(url) ||
+    CAPTCHA_URL_RE.test(pathname) ||
     CAPTCHA_TEXT_RE.test(title) ||
     rawEdits.some((e) => CAPTCHA_TEXT_RE.test(String(e?.name || "")) || CAPTCHA_TEXT_RE.test(String(e?.autoId || "")))
   ) {
@@ -146,7 +196,7 @@ function detectPageAction(snapshot, creds, doneSteps = new Set()) {
   const submitIdx = submitBtn ? submitBtn.index : -1;
 
   // 1.5 Google 付款中心重新验证提示页（/gp/w/home/reauthprompt）：自动点击「验证是您本人」
-  if (PAYMENTS_REAUTH_URL_RE.test(url) && !doneSteps.has("payments_reauth")) {
+  if (PAYMENTS_REAUTH_URL_RE.test(hostPath) && !doneSteps.has("payments_reauth")) {
     const buttons = Array.isArray(snapshot.buttons) ? snapshot.buttons : [];
     const verifyBtn = buttons.find((b) => PAYMENTS_REAUTH_BTN_RE.test(String(b?.name || "").trim()));
     if (verifyBtn) {
@@ -159,14 +209,14 @@ function detectPageAction(snapshot, creds, doneSteps = new Set()) {
     }
   }
 
-  // 2. 已到达 OAuth 授权确认页、Google 主页或付款中心目标页
-  if (CONSENT_URL_RE.test(url) && edits.length === 0) {
+  // 2. 已到达 OAuth 授权确认页、Google 主页或付款中心目标页（严格按 hostPath 判定，防止 continue=myaccount 误触发）
+  if (CONSENT_URL_RE.test(hostPath) && edits.length === 0) {
     return { action: "wait_consent", reason: "已进入 Google 授权确认页，请在浏览器中点击「继续 / 允许」。" };
   }
-  if (PAYMENTS_DONE_URL_RE.test(url) && edits.length === 0) {
+  if (PAYMENTS_DONE_URL_RE.test(hostPath) && edits.length === 0) {
     return { action: "done_logged_in", reason: "已进入 Google 付款中心页面，自动验证已完成。" };
   }
-  if (LOGGED_IN_URL_RE.test(url) && edits.length === 0) {
+  if (LOGGED_IN_HOST_PATH_RE.test(hostPath) && edits.length === 0) {
     return { action: "done_logged_in", reason: "已进入 Google 账号主页，自动填登录已完成。" };
   }
 
@@ -639,6 +689,7 @@ function createAutofillService({ getCredentialsForAccount, getProfileDirForAccou
 
 module.exports = {
   createAutofillService,
+  parseUrlParts,
   detectPageAction,
   pickEditForField,
   classifyPageEdits,

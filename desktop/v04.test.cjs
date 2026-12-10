@@ -2252,6 +2252,105 @@ test("v0.10.1 payments: autofill 重验页自动点击、reauth 状态机、付�
   assert.equal(wLoading.status, "loading");
 });
 
+test("autofill + auto-oauth: 仅匹配剥离 query 的 URL pathname，绝不被 OAuth %2Fa / PKCE / continue= 误判为 2FA 或已登录", () => {
+  const autoOAuth = require("./auto-oauth.cjs");
+  const creds = {
+    email: "alice@gmail.com",
+    password: "Secret#Password1",
+    recoveryEmail: "alice.rec@outlook.com",
+    hasTotp: true,
+  };
+
+  // 1. parseUrlParts 剥离 query/hash，兼容 Chrome UIA 省略协议头的地址栏值
+  const p1 = autofill.parseUrlParts(
+    "accounts.google.com/v3/signin/identifier?scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform&code_challenge=xxOtPyyMFaZZ&continue=https%3A%2F%2Fmyaccount.google.com%2F#frag",
+  );
+  assert.equal(p1.host, "accounts.google.com");
+  assert.equal(p1.pathname, "/v3/signin/identifier");
+  assert.equal(p1.hostPath, "accounts.google.com/v3/signin/identifier");
+
+  // 2. 真实 Google OAuth 邮箱页：query 含 %2Fauth（含 "2Fa" 子串）、%2Faccounts（含 "2Fa"）、随机 OtP/mFa、continue=myaccount.google.com
+  const trickyOAuthUrls = [
+    "accounts.google.com/v3/signin/identifier?client_id=123&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform&code_challenge=abcOtP123mFa&continue=https%3A%2F%2Fmyaccount.google.com%2F",
+    "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Faccounts.google.com%2Fsignin%2Foauth%2Fv3%2Fconsent%3Fscope%3Dhttps%253A%252F%252Fwww.googleapis.com%252Fauth%252Fuserinfo.email",
+    "accounts.google.com/v3/signin/identifier?dsh=S-123:OtP456&continue=https://console.cloud.google.com/?cloudshell=true",
+  ];
+
+  for (const url of trickyOAuthUrls) {
+    // 2a. 带标准 identifierId 控件：必须判定为 email，绝不误判为 fill_totp
+    const dNormal = autofill.detectPageAction({
+      found: true,
+      url,
+      title: "登录 - Google 账号 - Google Chrome",
+      edits: [{ index: 0, name: "电子邮件地址或电话号码", autoId: "identifierId", isPassword: false, focused: true, value: "" }],
+      buttons: [{ index: 0, name: "下一步", autoId: "" }],
+    }, creds, new Set());
+    assert.equal(dNormal.action, "fill", `应填邮箱而非 2FA: ${url}`);
+    assert.equal(dNormal.step, "email");
+    assert.equal(dNormal.value, "alice@gmail.com");
+
+    // 2b. 即使 UIA 暂未返回控件名/autoId（仅靠路径兜底），也必须判定为 email，绝不落入 fill_totp
+    const dBare = autofill.detectPageAction({
+      found: true,
+      url,
+      title: "登录 - Google 账号 - Google Chrome",
+      edits: [{ index: 0, name: "", autoId: "", isPassword: false, focused: true, value: "" }],
+      buttons: [{ index: 0, name: "下一步", autoId: "" }],
+    }, creds, new Set());
+    assert.equal(dBare.action, "fill");
+    assert.equal(dBare.step, "email");
+
+    // 2c. 页面刚打开尚未渲染出输入框（edits: []）：必须返回 idle，绝不被 continue=myaccount/console/consent 误判为已登录或同意页
+    const dLoading = autofill.detectPageAction({
+      found: true,
+      url,
+      title: "登录 - Google 账号 - Google Chrome",
+      edits: [],
+      buttons: [],
+    }, creds, new Set());
+    assert.equal(dLoading.action, "idle", `加载中不应误判完成: ${url}`);
+  }
+
+  // 3. 真正的 Google /challenge/totp 与第三方 /auth/2fa 页面仍准确识别为 fill_totp
+  const realGoogleTotp = autofill.detectPageAction({
+    found: true,
+    url: "accounts.google.com/v3/signin/challenge/totp?TL=abc",
+    title: "两步验证 - Google Chrome",
+    edits: [{ index: 0, name: "", autoId: "", isPassword: false, focused: true, value: "" }],
+    buttons: [{ index: 0, name: "Next", autoId: "" }],
+  }, creds, new Set(["email", "password"]));
+  assert.equal(realGoogleTotp.action, "fill_totp");
+  assert.equal(realGoogleTotp.step, "totp");
+
+  const realGenericTotp = autofill.detectPageAction({
+    found: true,
+    url: "app.example.test/auth/2fa?next=%2Fdashboard",
+    title: "Two-Factor Verification",
+    edits: [{ index: 0, name: "", autoId: "", isPassword: false, focused: true, value: "" }],
+    buttons: [{ index: 0, name: "Verify", autoId: "" }],
+  }, creds, new Set(["email", "password"]));
+  assert.equal(realGenericTotp.action, "fill_totp");
+  assert.equal(realGenericTotp.step, "totp");
+
+  // 4. auto-oauth.cjs：邮箱页 query 携带 continue=signin/oauth/v3/consent 或 continue=uplevelingstep/selection 时绝不误跳或提前判 consent/phone_or_qr
+  const aoConsentQuery = autoOAuth.classifyGooglePage({
+    url: "https://accounts.google.com/v3/signin/identifier?continue=https%3A%2F%2Faccounts.google.com%2Fsignin%2Foauth%2Fv3%2Fconsent%3Fclient_id%3D1&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform",
+    bodyText: "登录 使用您的 Google 账号",
+    inputs: [{ index: 0, type: "email", id: "identifierId", name: "identifier", ariaLabel: "电子邮件地址或电话号码", visible: true }],
+    buttons: [{ index: 0, id: "identifierNext", text: "下一步" }, { index: 1, text: "继续" }],
+  }, creds, {});
+  assert.equal(aoConsentQuery.action, "fill_input");
+  assert.equal(aoConsentQuery.step, "email");
+
+  const aoUplevelQuery = autoOAuth.classifyGooglePage({
+    url: "https://accounts.google.com/ServiceLogin?continue=https://accounts.google.com/uplevelingstep/selection?sarp=1",
+    bodyText: "Sign in Use your Google Account",
+    inputs: [{ index: 0, type: "email", id: "identifierId", name: "identifier", ariaLabel: "Email or phone", visible: true }],
+    buttons: [{ index: 0, id: "identifierNext", text: "Next" }],
+  }, creds, {});
+  assert.equal(aoUplevelQuery.action, "fill_input");
+  assert.equal(aoUplevelQuery.step, "email");
+});
 
 
 

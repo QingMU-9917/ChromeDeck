@@ -52,6 +52,25 @@ const TRY_ANOTHER_WAY_RE = /试试其他方式|試試其他方式|尝试其他�
 const TOTP_OPTION_RE = /authenticator|身份验证器|身份驗證器|google 身份|动态码|驗證碼應用程式|認証システム/i;
 const RECOVERY_OPTION_RE = /recovery email|辅助邮箱|輔助電子郵件|备用邮箱|确认.*邮箱|確認.*電子郵件|再設定用のメールアドレス/i;
 
+function parseAutoOAuthUrl(rawUrl) {
+  const s = String(rawUrl || "").trim();
+  if (!s) return { host: "", pathname: "", hostPath: "" };
+  const withProto = /^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : `https://${s}`;
+  try {
+    const u = new URL(withProto);
+    const host = String(u.hostname || "").toLowerCase();
+    const pathname = String(u.pathname || "/");
+    return { host, pathname, hostPath: `${host}${pathname}` };
+  } catch {
+    const noQuery = s.split(/[?#]/)[0];
+    const clean = noQuery.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+    const slash = clean.indexOf("/");
+    const host = (slash >= 0 ? clean.slice(0, slash) : clean).toLowerCase();
+    const pathname = slash >= 0 ? clean.slice(slash) : "/";
+    return { host, pathname, hostPath: `${host}${pathname}` };
+  }
+}
+
 function allocateFreePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -70,6 +89,7 @@ function allocateFreePort() {
  */
 function classifyGooglePage(snapshot, creds, stepCounts = {}) {
   const url = String(snapshot?.url || "");
+  const { host, pathname, hostPath } = parseAutoOAuthUrl(url);
   const bodyText = String(snapshot?.bodyText || "");
   const errorText = String(snapshot?.errorText || "");
   const inputs = Array.isArray(snapshot?.inputs) ? snapshot.inputs : [];
@@ -87,8 +107,8 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
     return { action: "wait_callback", reason: "已回跳本地回调地址，等待换取 RT…" };
   }
 
-  // 1. 明确账号异常 / 停用 / 错误凭据（快速终止）
-  if (DISABLED_URL_RE.test(url) || DISABLED_TEXT_RE.test(bodyText)) {
+  // 1. 明确账号异常 / 停用 / 错误凭据（快速终止，URL 仅匹配剥离 query 的 hostPath）
+  if (DISABLED_URL_RE.test(hostPath) || DISABLED_TEXT_RE.test(bodyText)) {
     return { action: "manual_required", code: "account_disabled", reason: "Google 提示账号受限/停用或拒绝登录，需人工核查" };
   }
   if (WRONG_PASSWORD_TEXT_RE.test(errorText) || WRONG_PASSWORD_TEXT_RE.test(bodyText)) {
@@ -99,19 +119,20 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
   }
 
   // 2. 严格安全边界：图形验证码 / reCAPTCHA / 手机验证 / 扫码验证 -> 立即跳过并记入待人工处理
-  if (hasRecaptcha || CAPTCHA_URL_RE.test(url) || CAPTCHA_TEXT_RE.test(bodyText)) {
+  //    所有 URL 匹配严格基于剥离 query 后的 hostPath/pathname，防止 continue=uplevelingstep 等参数误伤邮箱页！
+  if (hasRecaptcha || CAPTCHA_URL_RE.test(pathname) || CAPTCHA_TEXT_RE.test(bodyText)) {
     return { action: "manual_required", code: "captcha", reason: "触发图形/人机验证码，已自动跳过" };
   }
   if (
-    PHONE_OR_QR_URL_RE.test(url) ||
+    PHONE_OR_QR_URL_RE.test(pathname) ||
     hasQrCanvasOrImg ||
-    (!TOTP_URL_RE.test(url) && !RECOVERY_URL_RE.test(url) && !SELECTION_URL_RE.test(url) && PHONE_OR_QR_TEXT_RE.test(bodyText))
+    (!TOTP_URL_RE.test(pathname) && !RECOVERY_URL_RE.test(pathname) && !SELECTION_URL_RE.test(pathname) && PHONE_OR_QR_TEXT_RE.test(bodyText))
   ) {
     return { action: "manual_required", code: "phone_or_qr", reason: "触发手机短信/扫码验证，已自动跳过" };
   }
 
-  // 3. OAuth 授权确认页（涵盖 v3/firstparty/nativeapp -> v3/consent 两步确认，先勾权限复选框再点「继续 / 允许 / 登录」）
-  if (CONSENT_EXACT_URL_RE.test(url) || (CONSENT_URL_RE.test(url) && !CHOOSER_URL_RE.test(url))) {
+  // 3. OAuth 授权确认页（严格匹配 hostPath，绝不误匹配邮箱页 continue=signin/oauth/v3/consent！）
+  if (CONSENT_EXACT_URL_RE.test(hostPath) || (CONSENT_URL_RE.test(hostPath) && !CHOOSER_URL_RE.test(pathname))) {
     const approveBtn = buttons.find((b) => b.isApproveId || CONSENT_APPROVE_BTN_RE.test(String(b.text || "").trim()));
     if (approveBtn) {
       if (count("consent") >= 5) {
@@ -130,13 +151,13 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
   // 4. 账号选择页（严格限定：非登录/校验输入页且当前无可见输入框，绝不误点密码/2FA页顶部的账号邮箱下拉胶囊！）
   const hasVisibleInput = inputs.some((i) => i.visible);
   const isAuthInputOrChallengePage =
-    PASSWORD_URL_RE.test(url) ||
-    TOTP_URL_RE.test(url) ||
-    RECOVERY_URL_RE.test(url) ||
-    SELECTION_URL_RE.test(url) ||
-    DEVICE_PROMPT_URL_RE.test(url) ||
-    EMAIL_URL_RE.test(url);
-  if (!hasVisibleInput && !isAuthInputOrChallengePage && (CHOOSER_URL_RE.test(url) || chooserEmails.length > 0)) {
+    PASSWORD_URL_RE.test(pathname) ||
+    TOTP_URL_RE.test(pathname) ||
+    RECOVERY_URL_RE.test(pathname) ||
+    SELECTION_URL_RE.test(pathname) ||
+    DEVICE_PROMPT_URL_RE.test(pathname) ||
+    EMAIL_URL_RE.test(pathname);
+  if (!hasVisibleInput && !isAuthInputOrChallengePage && (CHOOSER_URL_RE.test(pathname) || chooserEmails.length > 0)) {
     const targetEmail = canonicalEmailKey(creds?.email || "");
     const matched = chooserEmails.find((c) => canonicalEmailKey(c.email || "") === targetEmail);
     if (matched && count("chooser") < 2) {
@@ -149,7 +170,7 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
   }
 
   // 5. 校验方式选择页（/challenge/selection）：优先自动选 TOTP 或辅助邮箱，都没有则跳过
-  if (SELECTION_URL_RE.test(url)) {
+  if (SELECTION_URL_RE.test(pathname)) {
     if (creds?.hasTotp) {
       const totpOpt = options.find((o) => TOTP_OPTION_RE.test(String(o.text || "")));
       if (totpOpt && count("select_totp") < 1) {
@@ -166,7 +187,7 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
   }
 
   // 6. 手机设备弹窗 / Passkey 登录页（/challenge/dp, /challenge/pk）：如果有 2FA/辅邮，尝试一次「试试其他方式」
-  if (DEVICE_PROMPT_URL_RE.test(url)) {
+  if (DEVICE_PROMPT_URL_RE.test(pathname)) {
     const tryOther = buttons.find((b) => TRY_ANOTHER_WAY_RE.test(String(b.text || "")));
     if (tryOther && (creds?.hasTotp || creds?.recoveryEmail) && count("try_another_way") < 1) {
       return { action: "click_button", step: "try_another_way", buttonIndex: tryOther.index, reason: "切换至「试试其他方式」改用 2FA/辅邮" };
@@ -175,9 +196,10 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
   }
 
   // 7. 辅助邮箱校验页（/challenge/kpe）
+  const isStrongEmailInput = (i) => i.id === "identifierId" || i.type === "email" || i.name === "identifier";
   const recoveryInput =
-    inputs.find((i) => i.visible && /knowledge-preregistered-email|recovery/i.test(i.id + " " + i.name + " " + i.ariaLabel)) ||
-    (RECOVERY_URL_RE.test(url) ? inputs.find((i) => i.visible && i.type !== "password") : null);
+    inputs.find((i) => i.visible && !isStrongEmailInput(i) && /knowledge-preregistered-email|recovery/i.test(i.id + " " + i.name + " " + i.ariaLabel)) ||
+    (RECOVERY_URL_RE.test(pathname) ? inputs.find((i) => i.visible && i.type !== "password") : null);
   if (recoveryInput) {
     if (!creds?.recoveryEmail) {
       return { action: "manual_required", code: "missing_recovery", reason: "需要辅助邮箱校验，但该账号未保存辅助邮箱" };
@@ -196,10 +218,10 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
     };
   }
 
-  // 8. 2FA 动态码校验页（/challenge/totp）
+  // 8. 2FA 动态码校验页（/challenge/totp）：严禁抢占 identifierId / email 输入框
   const totpInput =
-    inputs.find((i) => i.visible && /totpPin|totp|2fa|otp/i.test(i.id + " " + i.name + " " + i.ariaLabel)) ||
-    (TOTP_URL_RE.test(url) ? inputs.find((i) => i.visible && i.type !== "password") : null);
+    inputs.find((i) => i.visible && !isStrongEmailInput(i) && /\b(totpPin|idvPin|totp|2fa|otp)\b/i.test(i.id + " " + i.name + " " + i.ariaLabel)) ||
+    (TOTP_URL_RE.test(pathname) ? inputs.find((i) => i.visible && i.type !== "password" && !isStrongEmailInput(i)) : null);
   if (totpInput) {
     if (!creds?.hasTotp) {
       return { action: "manual_required", code: "missing_totp", reason: "需要 2FA 验证码，但该账号未保存 2FA 密钥" };
@@ -224,7 +246,7 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
   // 9. 密码输入页（/challenge/pwd）：严格优先匹配 type="password" 或 name="Passwd"，绝不误填前一个滑动页残留输入框
   const pwdInput =
     inputs.find((i) => i.visible && (i.type === "password" || /^(Passwd|password)$/i.test(i.name || i.id))) ||
-    (PASSWORD_URL_RE.test(url) ? inputs.find((i) => i.visible) : null);
+    (PASSWORD_URL_RE.test(pathname) ? inputs.find((i) => i.visible) : null);
   if (pwdInput) {
     if (!creds?.password) {
       return { action: "fail", code: "missing_password", reason: "该账号未保存登录密码" };
@@ -245,8 +267,8 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
 
   // 10. 邮箱输入页（/signin/identifier）
   const emailInput =
-    inputs.find((i) => i.visible && (i.id === "identifierId" || i.type === "email" || i.name === "identifier")) ||
-    (EMAIL_URL_RE.test(url) ? inputs.find((i) => i.visible && i.type !== "password") : null);
+    inputs.find((i) => i.visible && isStrongEmailInput(i)) ||
+    (EMAIL_URL_RE.test(pathname) ? inputs.find((i) => i.visible && i.type !== "password") : null);
   if (emailInput) {
     if (!creds?.email) {
       return { action: "fail", code: "missing_email", reason: "账号邮箱为空" };
@@ -266,7 +288,7 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
   }
 
   // 11. 登录后的 Passkey 引导 / 恢复信息提示 / Workspace 欢迎提示页
-  if (SPEEDBUMP_URL_RE.test(url) || /passkey|通行密钥|简化登录|simplify your sign-in|protect your account|保护您的账号/i.test(bodyText)) {
+  if (SPEEDBUMP_URL_RE.test(hostPath) || /passkey|通行密钥|简化登录|simplify your sign-in|protect your account|保护您的账号/i.test(bodyText)) {
     const dismissBtn = buttons.find((b) => DISMISS_BTN_RE.test(String(b.text || "").trim()));
     if (dismissBtn && count("speedbump") < 2) {
       return { action: "click_button", step: "speedbump", buttonIndex: dismissBtn.index, reason: "跳过登录后的 Passkey/引导提示" };
@@ -278,7 +300,7 @@ function classifyGooglePage(snapshot, creds, stepCounts = {}) {
   }
 
   // 12. 兜底：若页面本身无输入框，但存在明确的「继续 / 允许」按钮且处于 accounts.google.com 授权链路上
-  if (inputs.filter((i) => i.visible).length === 0 && /accounts\.google\.com/i.test(url) && /oauth|consent|firstparty/i.test(url)) {
+  if (inputs.filter((i) => i.visible).length === 0 && host === "accounts.google.com" && /oauth|consent|firstparty/i.test(pathname)) {
     const approveBtn = buttons.find((b) => b.isApproveId || CONSENT_APPROVE_BTN_RE.test(String(b.text || "").trim()));
     if (approveBtn && count("consent") < 5) {
       return {
