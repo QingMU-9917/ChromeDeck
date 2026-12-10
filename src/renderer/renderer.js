@@ -6474,6 +6474,7 @@ async function runBatchClosePayment() {
   }
 }
 
+byId("batch-close-payment-button")?.addEventListener("click", () => openClosePaymentDialog());
 byId("sel-close-payment")?.addEventListener("click", () => openClosePaymentDialog("selected_has_profile"));
 byId("cp-close")?.addEventListener("click", () => closePaymentDialog.close());
 byId("cp-done")?.addEventListener("click", () => closePaymentDialog.close());
@@ -7011,6 +7012,9 @@ function openRowContextMenu(clientX, clientY, account) {
   addSep();
   if (hasRt) addItem("一键测 RT / 查额度", () => testAccountRt(account));
   addItem("后台读资料（地区/付款/年龄）", () => probeProfileInfo(account));
+  if (account.paymentProfileStatus !== "no_profile") {
+    addItem("自动关闭付款资料…", () => closeAccountPaymentProfileFromRow(account), { danger: true });
+  }
   addItem("编辑完整详情", () => editAccount(account));
   addItem("删除该账号…", () => {
     state.editing = account;
@@ -7023,6 +7027,31 @@ function openRowContextMenu(clientX, clientY, account) {
   const maxY = Math.max(8, window.innerHeight - rect.height - 10);
   menu.style.left = `${Math.min(clientX, maxX)}px`;
   menu.style.top = `${Math.min(clientY, maxY)}px`;
+}
+
+async function closeAccountPaymentProfileFromRow(account) {
+  if (!account) return;
+  if (state.running.has(account.id)) {
+    message(`${account.email} 的独立浏览器正在运行，请先关闭窗口后再自动关闭付款资料。`, true);
+    return;
+  }
+  const ok = window.confirm(
+    `确认永久关闭 ${account.email} 的 Google Payments 付款资料吗？\n\n`
+    + "关闭操作不可撤销（如有 Google Play 免费试用将立即失效；若存在活跃订阅或未结余额，Google 会自动阻止关闭）。",
+  );
+  if (!ok) return;
+  message(`正在屏外自动重验并关闭 ${account.email} 的付款资料（约 15–30 秒）…`);
+  try {
+    const res = await invoke("close_payment_profile", { accountId: account.id });
+    await loadWorkspace();
+    if (res.ok) {
+      message(`✓ ${account.email}：${res.message || "已关闭付款资料"}`);
+    } else {
+      message(`${account.email} 关闭付款资料未完成：${res.message || res.status}`, true);
+    }
+  } catch (err) {
+    message(`${account.email} 关闭付款资料失败：` + String(err.message || err), true);
+  }
 }
 
 async function toggleQuickTag(account, tag) {
