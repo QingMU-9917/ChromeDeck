@@ -661,6 +661,34 @@ function isTierPro(account) {
   return /pro/i.test(sub) && !/ultra/i.test(sub);
 }
 
+function resolveVerifyRound(account) {
+  if (!account || account.antigravityState !== "needs_verification") return 0;
+  if (Number(account.verifyRound) >= 1) return Math.floor(Number(account.verifyRound));
+  const passCount = Math.max(0, Math.floor(Number(account.verifyPassCount) || 0));
+  if (passCount >= 1) return passCount + 1;
+  if (account.consoleVerified === "verified") return 2;
+  return 1;
+}
+
+function formatVerifyRoundLabel(round) {
+  if (round <= 1) return "待一验";
+  if (round === 2) return "待二验";
+  if (round === 3) return "待三验";
+  return `待${round}验`;
+}
+
+function isBasicGeminiOnly(account) {
+  if (!account || account.antigravityState !== "available") return false;
+  if (account.consoleVerified === "verified" || (Number(account.verifyPassCount) || 0) >= 1) return false;
+  const rtSum = rtPanel.getSummary(account.id);
+  if (rtSum?.quotaKind === "full" || rtSum?.hasFullQuota) return false;
+  if (rtSum?.quotaKind === "basic_gemini") return true;
+  const quotas = state.usage?.accounts?.[account.id]?.quotas || [];
+  if (quotas.length === 0) return false;
+  const hasFull = quotas.some((q) => /claude|gpt|opus|sonnet/i.test(String(q?.group || "")) || q?.fivePercent != null);
+  return !hasFull;
+}
+
 function matchesView(account) {
   if (state.view === "verified") return account.antigravityState === "available";
   if (state.view === "rt_ready") return rtPanel.isAuthorized(account.id);
@@ -695,6 +723,15 @@ function matchesQuery(account) {
   const query = queryText(state.query);
   const sec = state.secretsMap.get(account.id);
   const poolEntry = findPoolEntry(account.proxyId);
+  const vRound = resolveVerifyRound(account);
+  const verifySearchTokens = vRound > 0
+    ? [
+      formatVerifyRoundLabel(vRound),
+      vRound >= 2 ? "待二验 二验 三验 多轮验证" : "待一验 一验",
+      account.consoleVerified === "verified" ? "Console已过 一验已过" : (account.consoleVerified === "unverified" ? "Console未过 未过一验" : "一验未测"),
+      "旧记录",
+    ].join(" ")
+    : (isBasicGeminiOnly(account) ? "仅基础 Gemini 基础Gemini 未确认一验" : "");
   const fields = [
     account.email, account.name, ...account.tags, account.notes, account.subscription,
     account.region, account.termsEffectiveDate, account.exitRegion,
@@ -706,6 +743,7 @@ function matchesQuery(account) {
     connection[account.networkMode], poolEntry?.name || "", sec?.proxyDisplay || account.proxyLabel || "",
     account.recoveryEmail, authorization[account.authorization][0], twoFactor[account.twoFactor][0],
     antigravity[account.antigravityState][0],
+    verifySearchTokens,
   ];
   const haystack = queryText(fields.join(" "));
   return !query || query.split(/\s+/).every((term) => haystack.includes(term));
@@ -716,6 +754,12 @@ function matchesFilters(account) {
   if (state.statusFilter) {
     if (state.statusFilter === "needs_verification_clean") {
       if (!isUnverifiedSms(account)) return false;
+    } else if (state.statusFilter === "verify_round_1") {
+      if (resolveVerifyRound(account) !== 1) return false;
+    } else if (state.statusFilter === "verify_round_2plus") {
+      if (resolveVerifyRound(account) < 2) return false;
+    } else if (state.statusFilter === "available_basic_gemini") {
+      if (!isBasicGeminiOnly(account)) return false;
     } else if (state.statusFilter === "blocker_no_downgrade") {
       if (!(tags.includes("无法降级") || tags.includes("仅扫码"))) return false;
     } else if (state.statusFilter === "blocker_face") {
@@ -1910,8 +1954,9 @@ function appendAccount(row, account) {
   const entStack = node("div", "", "entitlement-stack");
   const rtSum = rtPanel.getSummary(account.id);
 
+  const basicOnly = isBasicGeminiOnly(account);
   const row1 = node("div", "", "badge-row");
-  row1.append(rtPanel.pillFor(account));
+  row1.append(rtPanel.pillFor(account, { isBasicGeminiOnly: basicOnly }));
 
   const tierText = rtSum?.tierLabel
     || (/ultra/i.test(account.subscription || "") ? "AI Ultra"
@@ -1943,7 +1988,11 @@ function appendAccount(row, account) {
   let agBadgeCls = "chip chip-muted";
   let agTitle = "尚未检测反重力资格，可点上方「测 RT」一键检测";
   if (account.antigravityState === "available") {
-    if (rtSum?.pingStatus === "ok") {
+    if (basicOnly) {
+      agBadgeText = rtSum?.pingStatus === "ok" ? "● 基础对话 · 未验一验" : "● 仅基础 Gemini";
+      agBadgeCls = "chip chip-basic-gemini";
+      agTitle = "当前仅拿到基础 Gemini 周额度（无 Claude/GPT 与 5h 桶），且尚未确认通过 Cloud Console 一验；加入家庭组/升级订阅后通常会触发一验";
+    } else if (rtSum?.pingStatus === "ok") {
       agBadgeText = "● 实测可对话";
       agBadgeCls = "chip chip-ag-ok";
       agTitle = `已通过 1-token 发消息实测（${rtSum.pingModel || "flash"}${rtSum.pingLatencyMs ? ` · ${rtSum.pingLatencyMs}ms` : ""}），账号正常未封`;
@@ -1957,10 +2006,29 @@ function appendAccount(row, account) {
       agTitle = "已通过反重力验证，可点「测 RT」执行 1-token 对话活检";
     }
   } else if (account.antigravityState === "needs_verification") {
+    const round = resolveVerifyRound(account) || 1;
+    const roundLabel = formatVerifyRoundLabel(round);
     const extraLoc = rtSum?.ineligibleCode === "UNSUPPORTED_LOCATION" ? " · 地区不符" : "";
-    agBadgeText = "待验证" + extraLoc;
-    agBadgeCls = "chip chip-ag-warn";
-    agTitle = rtSum?.lastError || "Google 返回 VALIDATION_REQUIRED，请点右侧「验证」完成账号验证";
+    const row1AlreadyShowsRound = Boolean(rtSum && rtSum.checkStatus === "needs_verification");
+    if (row1AlreadyShowsRound) {
+      if (account.consoleVerified === "verified" || round >= 2) {
+        agBadgeText = "Console 已过" + extraLoc;
+        agBadgeCls = "chip chip-info";
+        agTitle = `Cloud Console 一验已通过（历史通过 ${Math.max(1, Number(account.verifyPassCount) || 1)} 轮），当前触发反重力 ${roundLabel}（常见为扫码/人脸）${rtSum?.lastError ? " · " + rtSum.lastError : ""}`;
+      } else if (account.consoleVerified === "unverified") {
+        agBadgeText = "Console 未过" + extraLoc;
+        agBadgeCls = "chip chip-ag-warn";
+        agTitle = `Cloud Console 实测拦截一验（尚未通过一验）${rtSum?.lastError ? " · " + rtSum.lastError : ""}`;
+      } else {
+        agBadgeText = "一验未测" + extraLoc;
+        agBadgeCls = "chip chip-muted";
+        agTitle = `尚无一验通过记录（默认归为「待一验」；可在「批量工具 → 探测验证方式 → Cloud Console 模式」核验一验状态）${rtSum?.lastError ? " · " + rtSum.lastError : ""}`;
+      }
+    } else {
+      agBadgeText = roundLabel + extraLoc;
+      agBadgeCls = round >= 2 ? "chip chip-round2" : "chip chip-ag-warn";
+      agTitle = rtSum?.lastError || `Google 返回 VALIDATION_REQUIRED（${roundLabel}），请点右侧「验证」完成账号验证`;
+    }
   } else if (account.antigravityState === "ineligible") {
     agBadgeText = rtSum?.ineligibleCode === "UNSUPPORTED_LOCATION" ? "✕ 地区不支持" : "✕ 资格不符";
     agBadgeCls = "chip chip-ag-err";
@@ -6224,11 +6292,13 @@ async function runProbeVerifyBatch() {
   let smsCount = 0;
   let qrCount = 0;
   let faceCount = 0;
+  let consoleOkCount = 0;
   let otherCount = 0;
   const syncCounters = (labelText) => {
     byId("pv-cnt-sms").textContent = String(smsCount);
     byId("pv-cnt-qr").textContent = String(qrCount);
     byId("pv-cnt-face").textContent = String(faceCount);
+    if (byId("pv-cnt-console-ok")) byId("pv-cnt-console-ok").textContent = String(consoleOkCount);
     byId("pv-cnt-other").textContent = String(otherCount);
     byId("pv-progress-num").textContent = `${done} / ${targets.length}`;
     byId("pv-progress-fill").style.width = `${Math.min(100, Math.round((done / targets.length) * 100))}%`;
@@ -6263,20 +6333,28 @@ async function runProbeVerifyBatch() {
           otherCount += 1;
           appendProbeVerifyLog(`⊘ ${acc.email}：${res.reason || "已跳过"}`, "warn");
         } else if (res.category === "already_verified") {
+          consoleOkCount += 1;
           appendProbeVerifyLog(`✅ ${acc.email}：已通过验证可用${secNote}`, "ok");
+        } else if (res.category === "console_verified") {
+          consoleOkCount += 1;
+          const rLbl = res.verifyRound >= 2 ? formatVerifyRoundLabel(res.verifyRound) : "待二验";
+          appendProbeVerifyLog(`✅ ${acc.email}：Cloud Console 一验已通过（无 Verify 弹窗）${secNote} → 已标记「Console 已过 / ${rLbl}」`, "ok");
         } else if (res.category === "sms") {
           smsCount += 1;
           lastProbeVerifySmsIds.push(acc.id);
           const optHint = res.selectionOptions?.length ? ` [${res.selectionOptions.join(" / ")}]` : "";
-          appendProbeVerifyLog(`✓ ${acc.email}：可接码 (SMS)${optHint}${secNote} → 自动归类「未验证接码」`, "ok");
+          const stageHint = res.consoleVerified === "unverified" ? " · Console 未过（待一验）" : "";
+          appendProbeVerifyLog(`✓ ${acc.email}：可接码 (SMS)${optHint}${stageHint}${secNote} → 自动归类「未验证接码」`, "ok");
         } else if (res.category === "face") {
           faceCount += 1;
           const optHint = res.selectionOptions?.length ? ` [${res.selectionOptions.join(" / ")}]` : "";
-          appendProbeVerifyLog(`⚠ ${acc.email}：需人脸/自拍${optHint}${secNote} → 已标「人脸」归类「未验证人脸」`, "warn");
+          const stageHint = res.consoleVerified === "unverified" ? " · Console 未过（待一验）" : "";
+          appendProbeVerifyLog(`⚠ ${acc.email}：需人脸/自拍${optHint}${stageHint}${secNote} → 已标「人脸」归类「未验证人脸」`, "warn");
         } else if (res.category === "qr") {
           qrCount += 1;
           const optHint = res.selectionOptions?.length ? ` [${res.selectionOptions.join(" / ")}]` : "";
-          appendProbeVerifyLog(`⊘ ${acc.email}：仅扫码无法接码${optHint}${secNote} → 已标「无法降级」归类「仅扫码验证」`, "warn");
+          const stageHint = res.consoleVerified === "unverified" ? " · Console 未过（待一验）" : "";
+          appendProbeVerifyLog(`⊘ ${acc.email}：仅扫码无法接码${optHint}${stageHint}${secNote} → 已标「无法降级」归类「仅扫码验证」`, "warn");
         } else {
           otherCount += 1;
           appendProbeVerifyLog(`⏳ ${acc.email}：${res.challengeType || "timeout"}${secNote} — ${res.reason || "未能确认验证方式（未改动分类）"}`, "err");
@@ -6295,8 +6373,8 @@ async function runProbeVerifyBatch() {
     await Promise.all(Array.from({ length: workerCount }, () => workerFn()));
     await loadWorkspace();
     const summaryText = probeVerifyAbort
-      ? `已停止探测（已完成 ${done}/${targets.length}：可接码 ${smsCount} · 仅扫码 ${qrCount} · 需人脸 ${faceCount} · 其它 ${otherCount}）。`
-      : `✓ 探测与自动分类完成：可接码 ${smsCount} · 仅扫码 ${qrCount} · 需人脸 ${faceCount} · 其它 ${otherCount}。`;
+      ? `已停止探测（已完成 ${done}/${targets.length}：可接码 ${smsCount} · Console已过 ${consoleOkCount} · 仅扫码 ${qrCount} · 需人脸 ${faceCount} · 其它 ${otherCount}）。`
+      : `✓ 探测与自动分类完成：可接码 ${smsCount} · Console已过 ${consoleOkCount} · 仅扫码 ${qrCount} · 需人脸 ${faceCount} · 其它 ${otherCount}。`;
     pvFeedback(summaryText);
     appendProbeVerifyLog(summaryText, smsCount > 0 ? "ok" : "warn");
     bgTaskManager.finish("probe_verify", { summary: summaryText });

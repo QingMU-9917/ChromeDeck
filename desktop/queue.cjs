@@ -180,6 +180,7 @@ function classifyVerifyMethodFromProbe(probe) {
     return "sms";
   }
   if (probe.challengeType === "already_verified") return "already_verified";
+  if (probe.challengeType === "console_verified") return "console_verified";
   if (probe.challengeType === "qr_or_selfie") {
     const opts = Array.isArray(probe.selectionOptions) ? probe.selectionOptions.join(" | ") : "";
     const combined = `${opts} ${String(probe.bodyText || "")}`;
@@ -623,6 +624,8 @@ async function clickConsoleCloudShellAndVerify(page, opts = {}) {
   let clickedShell = null;
   let clickedVerify = null;
   let verifyClickedAt = -Infinity;
+  let terminalReadyTicks = 0;
+  let terminalProvisionTicks = 0;
 
   // 在单个文档上下文中执行一步状态检测与点击（支持 Shadow DOM 穿透）
   const stepInDocument = (shellSels) => {
@@ -691,6 +694,27 @@ async function clickConsoleCloudShellAndVerify(page, opts = {}) {
           return { action: "clicked_cloudshell_tos", ticked, text: String(startBtn.innerText || "").trim(), href };
         }
         return { action: "ticked_cloudshell_tos", ticked, href };
+      }
+      // 检测 Cloud Shell 是否已绕过一验直接进入预配/连接/终端状态（一验已通过）
+      const shellText = String(document.body?.innerText || "").replace(/\s+/g, " ").trim();
+      const hasVerifyCue = /\bverify your (?:account|identity)\b|to use cloud shell.*verify|验证您的(?:账号|身份)|需完成.*验证/i.test(shellText);
+      if (!hasVerifyCue) {
+        const hasXterm = Boolean(
+          document.querySelector(".xterm, .xterm-screen, .xterm-rows, canvas.xterm-text-layer, [aria-label*='Terminal input' i], [aria-label*='Cloud Shell terminal' i]"),
+        );
+        const hasReadyText = /Welcome to Cloud Shell|Type "help" to get started|欢迎使用 Cloud Shell|输入.*help.*开始/i.test(shellText);
+        const hasProvisionText = /Provisioning your Cloud Shell|Connecting to your Cloud Shell|Establishing connection|正在预配您的 Cloud Shell|正在连接到.*Cloud Shell|正在建立连接/i.test(shellText);
+        const hasEditorBtn = btns.some((b) =>
+          isVisible(b) && /^(?:open editor|open terminal|打开编辑器|打开终端)$/i.test(
+            String(b.innerText || b.textContent || b.getAttribute?.("aria-label") || "").replace(/\s+/g, " ").trim(),
+          ),
+        );
+        if (hasXterm || hasReadyText || hasEditorBtn) {
+          return { action: "shell_terminal_ready", snippet: shellText.slice(0, 180), href };
+        }
+        if (hasProvisionText) {
+          return { action: "shell_terminal_provisioning", snippet: shellText.slice(0, 180), href };
+        }
       }
       return { action: "shell_iframe_loading", href };
     }
@@ -852,14 +876,54 @@ async function clickConsoleCloudShellAndVerify(page, opts = {}) {
     if (hitVerify) {
       clickedVerify = hitVerify;
       verifyClickedAt = nowMs();
+      terminalReadyTicks = 0;
+      terminalProvisionTicks = 0;
       lastStage = "clicked_verify";
       // 若无 hasAccountsTab 能力（如单测 mock page），点击完 Verify 即可直接交棒给 40 秒轮询
       if (typeof page.hasAccountsTab !== "function") {
         return { ok: true, clickedShell, clickedVerify };
       }
+    } else if (actions.some((a) => a.action === "shell_terminal_ready") && !clickedVerify) {
+      const hitTerm = actions.find((a) => a.action === "shell_terminal_ready");
+      terminalReadyTicks += 1;
+      lastStage = "console_verified";
+      if (terminalReadyTicks >= 2) {
+        return {
+          ok: false,
+          consoleVerified: "verified",
+          hasPhoneInput: false,
+          hasOtpInput: false,
+          challengeType: "console_verified",
+          lastStage: "console_verified",
+          finalUrl: hitTerm?.href || "",
+          bodyText: hitTerm?.snippet || "",
+          reason: "Cloud Console 已进入 Cloud Shell 终端且无 Verify 弹窗（一验已通过）",
+        };
+      }
+    } else if (actions.some((a) => a.action === "shell_terminal_provisioning") && !clickedVerify) {
+      const hitProv = actions.find((a) => a.action === "shell_terminal_provisioning");
+      terminalProvisionTicks += 1;
+      lastStage = "console_provisioning";
+      if (terminalProvisionTicks >= 5) {
+        return {
+          ok: false,
+          consoleVerified: "verified",
+          hasPhoneInput: false,
+          hasOtpInput: false,
+          challengeType: "console_verified",
+          lastStage: "console_verified",
+          finalUrl: hitProv?.href || "",
+          bodyText: hitProv?.snippet || "",
+          reason: "Cloud Shell 持续预配/连接且无 Verify 弹窗（一验已通过）",
+        };
+      }
     } else if (actions.some((a) => a.action === "clicked_cloudshell_tos" || a.action === "ticked_cloudshell_tos")) {
+      terminalReadyTicks = 0;
+      terminalProvisionTicks = 0;
       lastStage = "accepted_cloudshell_tos";
     } else if (actions.some((a) => a.action === "clicked_console_tos" || a.action === "ticked_console_tos")) {
+      terminalReadyTicks = 0;
+      terminalProvisionTicks = 0;
       lastStage = "accepted_console_tos";
     } else if (actions.some((a) => a.action === "shell_iframe_mounted" || a.action === "shell_iframe_loading")) {
       lastStage = "waiting_cloudshell_verify";
@@ -1273,11 +1337,16 @@ async function probeConsoleLandingOnPage(page, opts = {}) {
       hasOtpInput: false,
       hasQrHint: false,
       bodyText: trigger.bodyText || "",
+      consoleVerified: trigger.consoleVerified || "",
       challengeType: trigger.challengeType || "no_cloudshell",
       reason: trigger.reason || "未找到 Cloud Shell / Verify 控件（no_cloudshell）",
     };
   }
-  return pollLandingOnPage(page, opts);
+  const res = await pollLandingOnPage(page, opts);
+  return {
+    ...res,
+    consoleVerified: res?.challengeType === "already_verified" ? "verified" : "unverified",
+  };
 }
 
 function normalizeQueueEntry(raw) {

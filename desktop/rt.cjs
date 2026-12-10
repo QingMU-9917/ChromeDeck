@@ -347,6 +347,8 @@ function createVault(options) {
       pingLatencyMs: Number(record.pingLatencyMs) || 0,
       pingReason: record.pingReason || "",
       pingCheckedAt: record.pingCheckedAt || "",
+      hasFullQuota: Boolean(record.hasFullQuota),
+      quotaKind: record.quotaKind || "",
       lastError: record.lastError || "",
       lastErrorAt: record.lastErrorAt || "",
       accessTokenValid: Boolean(
@@ -758,6 +760,27 @@ function quotaGroupsFrom(json) {
     out.push(entry);
   }
   return out;
+}
+
+/**
+ * 区分「完整额度（含 Claude/GPT 组或 5h 额度桶）」与「仅基础 Gemini 周额度（未过一验/免费临时放行常见形态）」。
+ */
+function classifyQuotaCompleteness(groups) {
+  const list = Array.isArray(groups) ? groups : [];
+  if (list.length === 0) {
+    return { hasFullQuota: false, quotaKind: "none", hasClaudeGroup: false, hasFiveHourBucket: false };
+  }
+  const hasClaudeGroup = list.some((g) => /claude|gpt|opus|sonnet/i.test(String(g?.group || "")));
+  const hasFiveHourBucket = list.some(
+    (g) => g?.fivePercent != null || (Array.isArray(g?.buckets) && g.buckets.some((b) => String(b?.window || "").toLowerCase() === "5h")),
+  );
+  const hasFullQuota = hasClaudeGroup || hasFiveHourBucket;
+  return {
+    hasFullQuota,
+    quotaKind: hasFullQuota ? "full" : "basic_gemini",
+    hasClaudeGroup,
+    hasFiveHourBucket,
+  };
 }
 
 async function requestQuota(host, accessToken, project, fetchImpl) {
@@ -1178,13 +1201,23 @@ async function checkAntigravityAccount(record, accessToken, fetchImpl, options =
   const currentTierId = String(loadJson?.currentTier?.id || "").trim();
   const tierInfo = resolveTierLabel(loadJson);
   const ineligibleList = Array.isArray(loadJson?.ineligibleTiers) ? loadJson.ineligibleTiers : [];
-  const primaryIneligible = ineligibleList[0] || null;
+  const primaryIneligible = ineligibleList.find((item) => {
+    const rc = String(item?.reasonCode || "").trim().toUpperCase();
+    return rc === "TOS_VIOLATION" || rc === "VALIDATION_REQUIRED" || rc === "VERIFY_ACCOUNT";
+  }) || ineligibleList[0] || null;
   const ineligibleCode = String(primaryIneligible?.reasonCode || "").trim();
   const ineligibleMessage = String(primaryIneligible?.reasonMessage || "").trim();
-  let validationUrl = String(primaryIneligible?.validationUrl || loadErr?.validationUrl || "").trim();
+  let validationUrl = String(
+    primaryIneligible?.validationUrl
+      || ineligibleList.find((item) => item?.validationUrl)?.validationUrl
+      || loadErr?.validationUrl
+      || "",
+  ).trim();
   let validationRequired = Boolean(loadErr?.validationRequired)
-    || ineligibleCode === "VERIFY_ACCOUNT"
-    || ineligibleCode === "VALIDATION_REQUIRED";
+    || ineligibleList.some((item) => {
+      const rc = String(item?.reasonCode || "").trim().toUpperCase();
+      return rc === "VERIFY_ACCOUNT" || rc === "VALIDATION_REQUIRED";
+    });
 
   // 2. 调额度接口，进一步核验是否已真正通过验证并顺手拉回 5h / 周额度
   let groups = [];
@@ -1221,24 +1254,40 @@ async function checkAntigravityAccount(record, accessToken, fetchImpl, options =
   const allBucketsDisabled = groups.length > 0 && groups.every(
     (g) => Array.isArray(g.buckets) && g.buckets.length > 0 && g.buckets.every((b) => b.disabled)
   );
+  const quotaInfo = classifyQuotaCompleteness(groups);
+  const BLOCKING_INELIGIBLE_CODES = new Set([
+    "VALIDATION_REQUIRED",
+    "VERIFY_ACCOUNT",
+    "TOS_VIOLATION",
+    "UNSUPPORTED_LOCATION",
+    "UNDER_AGE",
+    "INELIGIBLE_ACCOUNT",
+    "ACCOUNT_SUSPENDED",
+    "USER_DISABLED",
+  ]);
+  const isHardIneligible = Boolean(ineligibleCode) && (
+    BLOCKING_INELIGIBLE_CODES.has(ineligibleCode.toUpperCase()) || !quotaInfo.hasFullQuota
+  );
 
   if (hasBannedErr) {
     checkStatus = "restricted";
     antigravityState = "restricted";
     const errSrc = loadErr?.accountBanned ? loadErr : quotaErr;
     summaryError = summarizeBanReason(errSrc || { reason: ineligibleCode });
-  } else if (groups.length > 0 && !validationRequired) {
-    checkStatus = "available";
-    antigravityState = "available";
   } else if (validationRequired) {
     checkStatus = "needs_verification";
     antigravityState = "needs_verification";
-    const extra = ineligibleCode ? `；同时检测到 ${summarizeIneligibleCode(ineligibleCode)}` : "";
+    const extra = ineligibleCode && ineligibleCode !== "VALIDATION_REQUIRED" && ineligibleCode !== "VERIFY_ACCOUNT"
+      ? `；同时检测到 ${summarizeIneligibleCode(ineligibleCode)}`
+      : "";
     summaryError = "尚未通过反重力验证（VALIDATION_REQUIRED）" + extra;
-  } else if (ineligibleCode) {
+  } else if (isHardIneligible) {
     checkStatus = "ineligible";
     antigravityState = "ineligible";
     summaryError = summarizeIneligibleCode(ineligibleCode);
+  } else if (groups.length > 0) {
+    checkStatus = "available";
+    antigravityState = "available";
   } else if (currentTierId && projectId && !quotaErr) {
     checkStatus = "available";
     antigravityState = "available";
@@ -1358,6 +1407,8 @@ async function checkAntigravityAccount(record, accessToken, fetchImpl, options =
     ineligibleCode,
     ineligibleMessage,
     quotaOk: groups.length > 0,
+    hasFullQuota: quotaInfo.hasFullQuota,
+    quotaKind: quotaInfo.quotaKind,
     groups,
     pingStatus,
     pingModel,
@@ -1441,6 +1492,7 @@ module.exports = {
   resolveTierLabel,
   summarizeIneligibleCode,
   quotaGroupsFrom,
+  classifyQuotaCompleteness,
   buildCpaAuthEntry,
   sanitizeCpaFilename,
   clientTitle,

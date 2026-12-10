@@ -292,11 +292,18 @@ function hasAccountBrowserProfile(account) {
   }
 }
 
+let backfilledVerifyStoreDir = "";
+
 async function handleWorkspaceData(args) {
   const s = getStore();
+  if (backfilledVerifyStoreDir !== s.directory) {
+    backfilledVerifyStoreDir = s.directory;
+    try { s.backfillVerificationFromQuotas(); } catch { /* non-fatal */ }
+  }
   const cfg = getSettingsStore().get();
   const accounts = s.list().map((acc) => ({
     ...acc,
+    verifyRound: storeMod.resolveVerifyRound(acc),
     hasBrowserProfile: hasAccountBrowserProfile(acc),
   }));
   return {
@@ -336,6 +343,9 @@ async function handleSaveAccount(args) {
     if (draft.familyGroupName === undefined) draft.familyGroupName = existing.familyGroupName || "";
     if (draft.familyRole === undefined) draft.familyRole = existing.familyRole || "";
     if (draft.familySlot === undefined) draft.familySlot = existing.familySlot || 0;
+    if (draft.consoleVerified === undefined) draft.consoleVerified = existing.consoleVerified || "unknown";
+    if (draft.consoleVerifiedAt === undefined) draft.consoleVerifiedAt = existing.consoleVerifiedAt || "";
+    if (draft.verifyPassCount === undefined) draft.verifyPassCount = Number(existing.verifyPassCount) || 0;
   } else if (!draft.browserEngine) {
     draft.browserEngine = getSettingsStore().get().defaultNewAccountEngine || "chrome";
   }
@@ -1326,9 +1336,27 @@ function syncVerifyProbeAccountTags(accountId, probe) {
     } catch { /* ignore */ }
 
     const nextTags = [...nextSet];
-    const changed = nextTags.length !== curTags.length || nextTags.some((t, i) => curTags[i] !== t);
-    if (changed) {
-      syncAccountCheckMetadata(acc.id, { tags: nextTags });
+    const tagsChanged = nextTags.length !== curTags.length || nextTags.some((t, i) => curTags[i] !== t);
+    const patch = {};
+    if (tagsChanged) patch.tags = nextTags;
+
+    const nowIso = new Date().toISOString();
+    if (category === "console_verified" || category === "already_verified" || probe.consoleVerified === "verified") {
+      if (acc.consoleVerified !== "verified") {
+        patch.consoleVerified = "verified";
+        patch.consoleVerifiedAt = nowIso;
+      }
+      const curPass = Math.max(0, Math.floor(Number(acc.verifyPassCount) || 0));
+      if (curPass < 1) patch.verifyPassCount = 1;
+    } else if (probe.consoleVerified === "unverified") {
+      if (acc.consoleVerified !== "unverified") {
+        patch.consoleVerified = "unverified";
+        patch.consoleVerifiedAt = nowIso;
+      }
+    }
+
+    if (Object.keys(patch).length > 0) {
+      syncAccountCheckMetadata(acc.id, patch);
       floating?.pushState();
       if (window && !window.isDestroyed()) {
         try { window.webContents.send("account-workspace:refresh"); } catch { /* ignore */ }
@@ -1434,6 +1462,7 @@ async function handleProbeVerifyMethod(args) {
 
   if (!probe) {
     probe = await probeQueueAccountLanding(account.id, "", {
+      offscreen: args?.offscreen !== false,
       timeoutMs: Number(args?.timeoutMs) || queueMod.DEFAULT_PROBE_TIMEOUT_MS,
       pollIntervalMs: queueMod.DEFAULT_PROBE_INTERVAL_MS,
     });
@@ -1447,6 +1476,9 @@ async function handleProbeVerifyMethod(args) {
     skipped: false,
     category,
     challengeType: probe?.challengeType || "other",
+    consoleVerified: latest.consoleVerified || "unknown",
+    verifyPassCount: Number(latest.verifyPassCount) || 0,
+    verifyRound: storeMod.resolveVerifyRound(latest),
     hasPhoneInput: Boolean(probe?.hasPhoneInput),
     hasOtpInput: Boolean(probe?.hasOtpInput),
     hasSmsChoice: Boolean(probe?.hasSmsChoice),
@@ -1537,7 +1569,9 @@ async function handleAutoFillBirthday(args) {
 }
 
 async function probeQueueAccountLanding(accountId, _validationUrl, opts = {}) {
-  const { page } = await launchQueueAccountBrowser(accountId, queueMod.CONSOLE_VERIFY_ENTRY_URL);
+  const { page } = await launchQueueAccountBrowser(accountId, queueMod.CONSOLE_VERIFY_ENTRY_URL, {
+    offscreen: opts.offscreen === true,
+  });
   let probe = null;
   try {
     probe = await queueMod.probeConsoleLandingOnPage(page, {
@@ -2371,6 +2405,9 @@ function getFloatingPayload(accountId) {
     rtHasToken,
     rtLastError: rtRec?.lastError || "",
     antigravityState: account.antigravityState || "unknown",
+    consoleVerified: account.consoleVerified || "unknown",
+    verifyPassCount: Number(account.verifyPassCount) || 0,
+    verifyRound: storeMod.resolveVerifyRound(account),
     ageStatus: account.ageStatus || "unknown",
     tags: Array.isArray(account.tags) ? account.tags : [],
     checkStatus: rtRec?.checkStatus || "",
@@ -2903,6 +2940,7 @@ function syncAccountCheckMetadata(accountId, patch) {
   delete nextDraft.rowOrder;
   for (const key of [
     "antigravityState", "antigravityCheckedOn", "authorization",
+    "consoleVerified", "consoleVerifiedAt", "verifyPassCount",
     "region", "termsEffectiveDate", "ageStatus", "paymentProfileStatus", "accountGroup", "checkedOn",
     "networkMode", "proxyId", "proxyLabel", "exitRegion",
     "familyGroupId", "familyGroupName", "familyRole", "familySlot",
@@ -2969,6 +3007,9 @@ async function rtCheck(args) {
     }
   }
 
+  const prevAcc = s.get(accountId);
+  const prevState = prevAcc?.antigravityState || "unknown";
+  const prevPassCount = Math.max(0, Math.floor(Number(prevAcc?.verifyPassCount) || 0));
   const isHealthy = check.checkStatus === "available";
   const updated = {
     ...record,
@@ -2987,6 +3028,8 @@ async function rtCheck(args) {
     pingLatencyMs: Number(check.pingLatencyMs) || 0,
     pingReason: check.pingReason || "",
     pingCheckedAt: check.pingCheckedAt || "",
+    hasFullQuota: Boolean(check.hasFullQuota),
+    quotaKind: check.quotaKind || "",
     lastError: isHealthy ? "" : (check.summaryError || ""),
     lastErrorAt: isHealthy ? "" : check.checkedAt,
   };
@@ -3002,9 +3045,19 @@ async function rtCheck(args) {
     metaPatch.ageStatus = "needs_verification";
   }
   if (check.antigravityState === "available") {
+    // 仅当拿到完整额度（Claude/GPT 组或 5h 桶）才确认已过验证并推进轮次；
+    // 未过一验的新号若仅拿到基础 Gemini 周额度，不误记为已过一验
+    if (check.hasFullQuota) {
+      metaPatch.consoleVerified = "verified";
+      if (!prevAcc?.consoleVerifiedAt) metaPatch.consoleVerifiedAt = check.checkedAt;
+      if (prevState === "needs_verification") {
+        metaPatch.verifyPassCount = Math.min(99, Math.max(1, prevPassCount + 1));
+      } else if (prevPassCount === 0) {
+        metaPatch.verifyPassCount = 1;
+      }
+    }
     try {
-      const curAcc = s.get(accountId);
-      const curTags = Array.isArray(curAcc.tags) ? curAcc.tags : [];
+      const curTags = Array.isArray(prevAcc.tags) ? prevAcc.tags : [];
       const cleaned = curTags.filter((t) => t !== "无法降级" && t !== "人脸");
       if (cleaned.length !== curTags.length) metaPatch.tags = cleaned;
     } catch { /* ignore */ }
@@ -3103,12 +3156,27 @@ async function rtQuotaQuick(args) {
     }
   }
 
+  const quotaInfo = rt.classifyQuotaCompleteness(fetched.groups || []);
   const updated = {
     ...record,
     projectId: fetched.project || record.projectId || "",
     quotaCheckedAt: observedAt,
+    hasFullQuota: quotaInfo.hasFullQuota,
+    quotaKind: quotaInfo.quotaKind,
   };
   vaultHandle.put(accountId, updated);
+  if (quotaInfo.hasFullQuota) {
+    try {
+      const curAcc = s.get(accountId);
+      if (curAcc.antigravityState === "available" && (Number(curAcc.verifyPassCount) || 0) === 0) {
+        syncAccountCheckMetadata(accountId, {
+          consoleVerified: "verified",
+          consoleVerifiedAt: curAcc.consoleVerifiedAt || observedAt,
+          verifyPassCount: 1,
+        });
+      }
+    } catch { /* ignore */ }
+  }
   return {
     host: fetched.host,
     observedAt,

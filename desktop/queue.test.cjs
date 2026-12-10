@@ -14,6 +14,7 @@ const {
   classifyLandingSnapshot,
   classifyVerifyMethodFromProbe,
   clickConsoleCloudShellAndVerify,
+  probeConsoleLandingOnPage,
   pollLandingOnPage,
   fastPollDirectVerifyLanding,
   formatErrorWithStepCode,
@@ -1053,4 +1054,87 @@ test("5.1j 人脸 vs 仅扫码精准分类：同屏含 Scan QR [step=5] + Take a
     bodyText: "Choose a way to verify Scan QR code Take a selfie Receive an SMS code",
   });
   assert.equal(classifyVerifyMethodFromProbe(smsMixed), "sms");
+});
+
+test("5.1k Cloud Console 终端识别：Cloud Shell 已就绪/持续预配且无 Verify 时返回 console_verified，弹 Verify 时标记 unverified", async () => {
+  // 1) Cloud Shell 终端已就绪（无 Verify 弹窗）→ 连续 2 帧即返回 console_verified，绝不傻等 45s 报 no_cloudshell
+  let clock1 = 0;
+  const pageReady = {
+    async hasAccountsTab() { return false; },
+    async evaluate() {
+      return { ready: true, finalUrl: "https://console.cloud.google.com/?cloudshell=true", bodyText: "Cloud Console" };
+    },
+    async evaluateInFrames() {
+      return [
+        { origin: "https://console.cloud.google.com", value: { action: "shell_iframe_mounted", href: "https://console.cloud.google.com/?cloudshell=true" } },
+        { origin: "https://shell.cloud.google.com", value: { action: "shell_terminal_ready", snippet: "Welcome to Cloud Shell! Type \"help\" to get started.", href: "https://shell.cloud.google.com/embeddedcloudshell" } },
+      ];
+    },
+  };
+  const resReady = await probeConsoleLandingOnPage(pageReady, {
+    spaSettleMs: 0,
+    consoleTimeoutMs: 45000,
+    stepPollMs: 1000,
+    nowMs: () => clock1,
+    sleep: async (ms) => { clock1 += ms; },
+  });
+  assert.equal(resReady.challengeType, "console_verified");
+  assert.equal(resReady.consoleVerified, "verified");
+  assert.equal(classifyVerifyMethodFromProbe(resReady), "console_verified");
+  assert.ok(clock1 <= 3000, `应在 3s 内提前识别已过一验，实际 ${clock1}ms`);
+
+  // 2) Cloud Shell 持续预配 5 帧且始终未弹 Verify → 返回 console_verified
+  let clock2 = 0;
+  const pageProv = {
+    async hasAccountsTab() { return false; },
+    async evaluate() {
+      return { ready: true, finalUrl: "https://console.cloud.google.com/?cloudshell=true", bodyText: "Cloud Console" };
+    },
+    async evaluateInFrames() {
+      return [
+        { origin: "https://shell.cloud.google.com", value: { action: "shell_terminal_provisioning", snippet: "Provisioning your Cloud Shell machine...", href: "https://shell.cloud.google.com/embeddedcloudshell" } },
+      ];
+    },
+  };
+  const resProv = await probeConsoleLandingOnPage(pageProv, {
+    spaSettleMs: 0,
+    consoleTimeoutMs: 45000,
+    stepPollMs: 1000,
+    nowMs: () => clock2,
+    sleep: async (ms) => { clock2 += ms; },
+  });
+  assert.equal(resProv.challengeType, "console_verified");
+  assert.equal(resProv.consoleVerified, "verified");
+  assert.ok(clock2 <= 6000);
+
+  // 3) Cloud Console 弹出 Verify 并跳到短信页 → consoleVerified === "unverified"
+  let clock3 = 0;
+  let clicked = false;
+  const pageUnv = {
+    async hasAccountsTab() { return clicked; },
+    async evaluate() {
+      if (clicked) {
+        return { ready: true, finalUrl: "https://accounts.google.com/v3/signin/challenge/iap", hasPhoneInput: true, bodyText: "Enter phone number" };
+      }
+      return { ready: true, finalUrl: "https://console.cloud.google.com/?cloudshell=true", bodyText: "Cloud Console" };
+    },
+    async evaluateInFrames() {
+      clicked = true;
+      return [
+        { origin: "https://shell.cloud.google.com", value: { action: "clicked_verify", text: "Verify", inShellIframe: true } },
+      ];
+    },
+  };
+  const resUnv = await probeConsoleLandingOnPage(pageUnv, {
+    spaSettleMs: 0,
+    consoleTimeoutMs: 10000,
+    timeoutMs: 10000,
+    stepPollMs: 500,
+    pollIntervalMs: 500,
+    nowMs: () => clock3,
+    sleep: async (ms) => { clock3 += ms; },
+  });
+  assert.equal(resUnv.challengeType, "sms");
+  assert.equal(resUnv.hasPhoneInput, true);
+  assert.equal(resUnv.consoleVerified, "unverified");
 });

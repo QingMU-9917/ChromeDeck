@@ -15,7 +15,7 @@
     <aside class="sidebar" aria-label="浏览账号">
       <div class="brand">
         <img class="brand-logo-img" src="assets/logo.png" alt="" aria-hidden="true">
-        <span><strong>账号工作台 <span class="ver-pill">v0.10.1</span></strong><small>Chrome · 本地隔离工作区</small></span>
+        <span><strong>账号工作台 <span class="ver-pill">v0.10.2</span></strong><small>Chrome · 本地隔离工作区</small></span>
       </div>
       <div class="mode-switch" role="tablist" aria-label="分类方式切换">
         <button type="button" class="mode-switch-btn is-active" data-cls-mode="sidebar" role="tab" aria-selected="true" title="左侧边栏直接点选分类">左侧分类</button>
@@ -364,6 +364,9 @@
             <select id="status-filter" aria-label="按状态与验证方式筛选">
               <option value="">全部状态 / 验证方式</option>
               <option value="available">已验证可用</option>
+              <option value="available_basic_gemini">仅基础 Gemini（未确认一验）</option>
+              <option value="verify_round_1">待一验（未过一验）</option>
+              <option value="verify_round_2plus">待二验 / 三验+（Console 已过）</option>
               <option value="needs_verification_clean">未验证接码（排除人脸/无法降级）</option>
               <option value="blocker_face">未验证人脸</option>
               <option value="blocker_no_downgrade">仅扫码验证（无法降级）</option>
@@ -1786,8 +1789,8 @@
           </label>
           <label>探测通道
             <select id="pv-mode">
-              <option value="fast" selected>直连 validationUrl（极速 6–9s · 推荐）</option>
-              <option value="console">经 Cloud Console 探测（慢）</option>
+              <option value="fast" selected>直连 validationUrl（极速 6–9s · 辨落点）</option>
+              <option value="console">经 Cloud Console 探测（区分一验/二验 + 辨落点）</option>
             </select>
           </label>
           <label>并发度
@@ -1805,6 +1808,7 @@
 
         <div class="pv-summary-row" aria-label="验证方式分类统计">
           <span class="vq-stat-pill is-done">可接码 (SMS) <strong id="pv-cnt-sms">0</strong></span>
+          <span class="vq-stat-pill is-done">Console 已过 <strong id="pv-cnt-console-ok">0</strong></span>
           <span class="vq-stat-pill is-skipped">仅扫码 (无法降级) <strong id="pv-cnt-qr">0</strong></span>
           <span class="vq-stat-pill is-failed">需人脸 <strong id="pv-cnt-face">0</strong></span>
           <span class="vq-stat-pill is-pending">超时 / 其它 <strong id="pv-cnt-other">0</strong></span>

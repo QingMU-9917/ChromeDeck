@@ -96,7 +96,23 @@
       return Number.isNaN(date.getTime()) ? value : clock.format(date);
     }
 
-    function pillFor(account) {
+    function resolveVerifyRound(account) {
+      if (!account || account.antigravityState !== "needs_verification") return 0;
+      if (Number(account.verifyRound) >= 1) return Math.floor(Number(account.verifyRound));
+      const passCount = Math.max(0, Math.floor(Number(account.verifyPassCount) || 0));
+      if (passCount >= 1) return passCount + 1;
+      if (account.consoleVerified === "verified") return 2;
+      return 1;
+    }
+
+    function formatVerifyRoundLabel(round) {
+      if (round <= 1) return "待一验";
+      if (round === 2) return "待二验";
+      if (round === 3) return "待三验";
+      return `待${round}验`;
+    }
+
+    function pillFor(account, opts = {}) {
       const summary = statuses.get(account.id);
       if (!summary) {
         const [label] = manualLabels[account.authorization] || manualLabels.unknown;
@@ -107,14 +123,35 @@
         return element;
       }
 
+      const basicGeminiOnly = Boolean(opts?.isBasicGeminiOnly) || (
+        summary.quotaKind === "basic_gemini" &&
+        account.consoleVerified !== "verified" &&
+        (Number(account.verifyPassCount) || 0) === 0
+      );
       let label = "RT 已存";
       let cls = "chip chip-ok";
+      let extraTitle = "";
       if (summary.checkStatus === "available") {
-        label = summary.pingStatus === "ok" ? "● 实测可用" : "✓ 正常";
-        cls = "chip chip-ok";
+        if (basicGeminiOnly) {
+          label = "● 仅基础 Gemini";
+          cls = "chip chip-basic-gemini";
+          extraTitle = "仅返回基础 Gemini 周额度（无 Claude/GPT 与 5h 桶），尚未确认通过 Cloud Console 一验";
+        } else {
+          label = summary.pingStatus === "ok" ? "● 实测可用" : "✓ 正常";
+          cls = "chip chip-ok";
+        }
       } else if (summary.checkStatus === "needs_verification") {
-        label = "待验证";
-        cls = "chip chip-warn";
+        const round = resolveVerifyRound(account) || 1;
+        label = formatVerifyRoundLabel(round);
+        cls = round >= 2 ? "chip chip-round2" : "chip chip-warn";
+        if (round >= 2) {
+          const passCnt = Math.max(1, Number(account.verifyPassCount) || 1);
+          extraTitle = `已过 Cloud Console 一验 / 历史通过 ${passCnt} 轮，当前触发第 ${round} 轮验证`;
+        } else if (account.consoleVerified === "unverified") {
+          extraTitle = "Cloud Console 实测拦一验（未通过一验）";
+        } else {
+          extraTitle = "尚无通过记录（待一验）";
+        }
       } else if (summary.checkStatus === "ineligible") {
         label = summary.ineligibleCode === "UNSUPPORTED_LOCATION" ? "✕ 地区不符" : "✕ 资格不符";
         cls = "chip chip-err";
@@ -136,6 +173,7 @@
 
       const title = [
         summary.tierLabel ? "等级：" + summary.tierLabel : "",
+        extraTitle,
         summary.clientTitle || "签发方未记录",
         "令牌 " + (summary.maskedToken || "—"),
         summary.checkedAt ? "检测于 " + timeText(summary.checkedAt) : "",

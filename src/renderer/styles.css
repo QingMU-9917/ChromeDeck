@@ -948,11 +948,14 @@ button.chip:hover:not(:disabled) { filter: brightness(.94); }
 .chip-muted, .chip-pay-none, .chip-tier {
   color: var(--muted); background: var(--surface-2); border-color: var(--border);
 }
-.chip-pro, .chip-custom-group {
+.chip-pro, .chip-custom-group, .chip-info {
   color: var(--info-fg); background: var(--info-bg); border-color: var(--info-bd);
 }
-.chip-ultra, .chip-blocker-bday {
+.chip-ultra, .chip-blocker-bday, .chip-round2 {
   color: var(--violet-fg); background: var(--violet-bg); border-color: var(--violet-bd);
+}
+.chip-basic-gemini {
+  color: var(--cyan-fg); background: var(--cyan-bg); border-color: var(--cyan-bd);
 }
 .chip-region {
   color: var(--region-fg); background: var(--region-bg); border-color: var(--region-bg);
@@ -1037,6 +1040,28 @@ button.chip:hover:not(:disabled) { filter: brightness(.94); }
   padding: 5.5px 8px; border-radius: 9px;
   border: 1px solid var(--border); background: var(--surface-2);
   overflow: hidden; min-width: 0;
+}
+.quota-panel.is-historical {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+}
+.quota-panel.is-historical .quota-name {
+  color: var(--muted);
+}
+.quota-panel.is-historical .qbar-track,
+.quota-panel.is-historical .qbar-pct {
+  filter: grayscale(1);
+  opacity: 0.56;
+}
+.quota-title-wrap {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden;
+}
+.quota-old-badge {
+  flex: none; display: inline-flex; align-items: center;
+  padding: 0 4.5px; height: 15px; border-radius: 4px;
+  font-size: 9.5px; font-weight: 750; line-height: 1;
+  color: var(--muted); background: var(--surface); border: 1px solid var(--border);
+  white-space: nowrap;
 }
 .quota-group-block { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .quota-group-block + .quota-group-block { padding-top: 4px; border-top: 1px dashed var(--border); }

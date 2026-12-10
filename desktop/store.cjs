@@ -11,6 +11,7 @@ const VALID_NET = new Set(["system", "direct", "proxy", "unknown"]);
 const VALID_AG = new Set(["unknown", "available", "needs_verification", "ineligible", "restricted"]);
 const VALID_AGE = new Set(["unknown", "verified", "needs_verification", "needs_birthday"]);
 const VALID_PAYMENT = new Set(["unknown", "has_profile", "no_profile"]);
+const VALID_CONSOLE_VERIFIED = new Set(["unknown", "unverified", "verified"]);
 const VALID_ENGINES = new Set(["chrome", "shardx"]);
 const VALID_FAMILY_ROLES = new Set(["", "manager", "member"]);
 const VALID_USAGE_SOURCES = new Set(["manual", "csv", "rt_sync"]);
@@ -38,6 +39,9 @@ function defaultFields() {
     exitRegion: "",
     antigravityState: "unknown",
     antigravityCheckedOn: "",
+    consoleVerified: "unknown",
+    consoleVerifiedAt: "",
+    verifyPassCount: 0,
     launchUrl: "",
     profileColor: "",
     proxyLabel: "",
@@ -168,6 +172,9 @@ function normalizeFields(raw) {
   const familyRole = VALID_FAMILY_ROLES.has(base.familyRole) ? base.familyRole : "";
   const slotRaw = Math.floor(Number(base.familySlot) || 0);
   const familySlot = slotRaw >= 1 && slotRaw <= 6 ? slotRaw : 0;
+  const consoleVerified = VALID_CONSOLE_VERIFIED.has(base.consoleVerified) ? base.consoleVerified : "unknown";
+  const passRaw = Math.floor(Number(base.verifyPassCount) || 0);
+  const verifyPassCount = Number.isFinite(passRaw) && passRaw > 0 ? Math.min(99, passRaw) : 0;
   return {
     name: String(base.name || "").trim(),
     tags: normalizeTags(base.tags),
@@ -187,6 +194,9 @@ function normalizeFields(raw) {
     exitRegion: String(base.exitRegion || "").trim(),
     antigravityState,
     antigravityCheckedOn: normalizeDate("Antigravity 核对日期", base.antigravityCheckedOn),
+    consoleVerified,
+    consoleVerifiedAt: String(base.consoleVerifiedAt || "").trim(),
+    verifyPassCount,
     launchUrl: normalizeLaunchUrl(base.launchUrl),
     profileColor: normalizeProfileColor(base.profileColor),
     proxyLabel: String(base.proxyLabel || "").trim(),
@@ -333,6 +343,8 @@ const ACCOUNT_HEADER_MAP = {
   age_status: "ageStatus", agestatus: "ageStatus", "年龄状态": "ageStatus", "年龄验证": "ageStatus",
   payment_profile_status: "paymentProfileStatus", paymentprofilestatus: "paymentProfileStatus", "付款资料": "paymentProfileStatus", "付款资料状态": "paymentProfileStatus",
   account_group: "accountGroup", accountgroup: "accountGroup", "账号分组": "accountGroup", "自定义分组": "accountGroup",
+  console_verified: "consoleVerified", consoleverified: "consoleVerified", "一验状态": "consoleVerified", "console一验": "consoleVerified",
+  verify_pass_count: "verifyPassCount", verifypasscount: "verifyPassCount", "已过验证轮次": "verifyPassCount",
   launch_url: "launchUrl", "启动页": "launchUrl", "默认启动页": "launchUrl",
   rt: "refreshToken", refresh_token: "refreshToken", refreshtoken: "refreshToken", "刷新令牌": "refreshToken",
 };
@@ -390,6 +402,43 @@ function parseEnumPayment(v) {
   throw new Error("付款资料状态可填 unknown/未检测、has_profile/已有付款资料 或 no_profile/无付款资料。");
 }
 
+function parseEnumConsoleVerified(v) {
+  const s = String(v || "").trim().toLowerCase();
+  if (!s || s === "unknown" || s === "未核对" || s === "未检测" || s === "未知") return "unknown";
+  if (s === "verified" || s === "已过一验" || s === "已通过" || s === "已验证" || s === "yes" || s === "true") return "verified";
+  if (s === "unverified" || s === "未过一验" || s === "未通过" || s === "no" || s === "false") return "unverified";
+  throw new Error("Console 一验状态可填 unknown/未检测、verified/已过一验 或 unverified/未过一验。");
+}
+
+/**
+ * 纯函数：根据账号状态、Cloud Console 一验标记与历史已过验证轮次，计算当前处于第几轮验证：
+ * - 返回 0：当前非 needs_verification；
+ * - 返回 1：待一验（未过一验，或尚无通过记录）；
+ * - 返回 2：待二验（已过 Console 一验或曾通过 1 轮完整验证后再次触发）；
+ * - 返回 3+：待三验 / 待 N 验（verifyPassCount + 1）。
+ */
+function resolveVerifyRound(account) {
+  if (!account || account.antigravityState !== "needs_verification") return 0;
+  const passCount = Math.max(0, Math.floor(Number(account.verifyPassCount) || 0));
+  if (passCount >= 1) return passCount + 1;
+  if (account.consoleVerified === "verified") return 2;
+  return 1;
+}
+
+/**
+ * 纯函数：判定一组历史额度快照是否包含完整额度（Claude/GPT 组或 5h 桶），
+ * 用以区分「确实通过验证的完整池账号」与「未过一验前仅临时拿到基础 Gemini 周额度的普通号」。
+ */
+function hasFullQuotaSnapshots(quotas) {
+  const list = Array.isArray(quotas) ? quotas : [];
+  return list.some((q) => {
+    const grp = String(q?.group || q?.quota_group || "");
+    if (/claude|gpt|opus|sonnet/i.test(grp)) return true;
+    if (q?.fivePercent != null || q?.five_percent != null) return true;
+    return false;
+  });
+}
+
 function parseAccountsCsv(csvText) {
   const records = parseCsvRecords(csvText);
   if (records.length === 0) throw new Error("CSV 表头无法读取。");
@@ -429,6 +478,17 @@ function parseAccountsCsv(csvText) {
           case "ageStatus": patch.ageStatus = parseEnumAge(val); break;
           case "paymentProfileStatus": patch.paymentProfileStatus = parseEnumPayment(val); break;
           case "accountGroup": patch.accountGroup = String(val || "").trim(); break;
+          case "consoleVerified": patch.consoleVerified = parseEnumConsoleVerified(val); break;
+          case "verifyPassCount": {
+            const rawNum = String(val ?? "").trim();
+            if (!rawNum) {
+              patch.verifyPassCount = 0;
+            } else {
+              const parsed = parseCount("已过验证轮次", rawNum);
+              patch.verifyPassCount = Math.min(99, parsed ?? 0);
+            }
+            break;
+          }
           case "subscriptionExpires": patch.subscriptionExpires = normalizeDate("订阅到期日", val); break;
           case "checkedOn": patch.checkedOn = normalizeDate("核对日期", val); break;
           case "antigravityCheckedOn": patch.antigravityCheckedOn = normalizeDate("Antigravity 核对日期", val); break;
@@ -808,7 +868,7 @@ function createStore(directory) {
     const twoFaText = { unknown: "未核对", enabled: "已开启", disabled: "未开启" };
     const headers = [
       "账号", "名称", "标签", "备注", "地区", "网络方式", "出口地区", "启动页",
-      "反重力状态", "反重力核对日期", "授权状态", "辅助邮箱", "两步验证", "订阅", "订阅到期日", "核对日期", "ageStatus", "paymentProfileStatus", "accountGroup",
+      "反重力状态", "反重力核对日期", "授权状态", "辅助邮箱", "两步验证", "订阅", "订阅到期日", "核对日期", "ageStatus", "paymentProfileStatus", "accountGroup", "consoleVerified", "verifyPassCount",
     ];
     const lines = [headers.join(",")];
     for (const acc of list()) {
@@ -832,6 +892,8 @@ function createStore(directory) {
         acc.ageStatus || "unknown",
         acc.paymentProfileStatus || "unknown",
         acc.accountGroup || "",
+        acc.consoleVerified || "unknown",
+        String(Number(acc.verifyPassCount) || 0),
       ];
       lines.push(cols.map(escapeCsvCell).join(","));
     }
@@ -1003,6 +1065,36 @@ function createStore(directory) {
     db.close();
   }
 
+  /**
+   * 一次性幂等历史回填：对于历史上已经拿到完整额度（Claude/GPT 组或 5h 桶）但尚未记录
+   * consoleVerified / verifyPassCount 的账号，自动回填为已过一验（verifyPassCount >= 1），
+   * 使既有 65+ 已验号日后若再触发验证自动显示「待二验」，而未过一验的仅 Gemini 账号不受影响。
+   */
+  function backfillVerificationFromQuotas() {
+    const quotaRows = stmtLatestQuotas.all();
+    const byAcc = new Map();
+    for (const row of quotaRows) {
+      if (!byAcc.has(row.account_id)) byAcc.set(row.account_id, []);
+      byAcc.get(row.account_id).push(row);
+    }
+    let updated = 0;
+    withTx(() => {
+      for (const row of stmtList.all()) {
+        const acc = hydrateAccount(row);
+        if (!acc) continue;
+        if (acc.verifyPassCount > 0 || acc.consoleVerified !== "unknown") continue;
+        const accQuotas = byAcc.get(acc.id);
+        if (!hasFullQuotaSnapshots(accQuotas)) continue;
+        const fields = extractFields(acc);
+        fields.consoleVerified = "verified";
+        fields.verifyPassCount = 1;
+        stmtUpdateFields.run(fieldsJson(fields), acc.id);
+        updated += 1;
+      }
+    });
+    return { updated };
+  }
+
   return {
     directory,
     profilesRoot,
@@ -1021,6 +1113,7 @@ function createStore(directory) {
     importUsageCsv,
     usageDetails,
     usageOverview,
+    backfillVerificationFromQuotas,
     close,
   };
 }
@@ -1034,4 +1127,6 @@ module.exports = {
   parseAccountsCsv,
   parseCsvRecords,
   defaultFields,
+  resolveVerifyRound,
+  hasFullQuotaSnapshots,
 };

@@ -153,9 +153,11 @@
       oauthBtn.textContent = "重新授权";
       oauthBtn.className = "action-btn";
     } else if (state.checkStatus === "needs_verification") {
-      badge.textContent = "⚠ 待过验证";
+      const round = Number(state.verifyRound) || (state.consoleVerified === "verified" ? 2 : 1);
+      const roundLabel = round <= 1 ? "待一验" : (round === 2 ? "待二验" : (round === 3 ? "待三验" : `待${round}验`));
+      badge.textContent = round >= 2 ? `⚠ ${roundLabel} · Console已过` : `⚠ ${roundLabel}`;
       badge.className = "rt-badge pending";
-      badge.title = state.rtLastError || "尚未通过反重力验证";
+      badge.title = state.rtLastError || `尚未通过反重力验证（${roundLabel}）`;
       oauthBtn.textContent = "重新授权";
       oauthBtn.className = "action-btn";
     } else if (state.checkStatus === "restricted") {

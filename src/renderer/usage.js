@@ -79,30 +79,43 @@
       return item;
     }
 
-    function quotaCompactBlock(quota, rightTools = null) {
-      const block = node("div", "", "quota-group-block");
+    function quotaCompactBlock(quota, rightTools = null, opts = {}) {
+      const historical = Boolean(opts?.historical);
+      const block = node("div", "", "quota-group-block" + (historical ? " is-historical" : ""));
       const head = node("div", "", "quota-group-head");
+      const titleWrap = node("div", "", "quota-title-wrap");
       const titleEl = node("span", shortGroupName(quota.group), "quota-name");
-      titleEl.title = `${quota.group} · 采集于 ${clock.format(new Date(quota.observedAt))} · ${sourceLabel(quota)}`;
-      head.append(titleEl);
+      const syncText = clock.format(new Date(quota.observedAt));
+      titleEl.title = historical
+        ? `${quota.group}（旧记录） · 原同步于 ${syncText} · ${sourceLabel(quota)}`
+        : `${quota.group} · 采集于 ${syncText} · ${sourceLabel(quota)}`;
+      titleWrap.append(titleEl);
+      if (historical && rightTools) {
+        const oldBadge = node("span", "旧记录", "quota-old-badge");
+        oldBadge.title = opts.historicalReason || `历史残留快照（原同步于 ${syncText}），通过验证并重测 RT 后自动刷新`;
+        titleWrap.append(oldBadge);
+      }
+      head.append(titleWrap);
 
       const metaRight = node("div", "", "quota-group-right");
       const hints = [];
-      const checkHint = (prefix, amount, reset) => {
-        if (!reset) return;
-        const stale = new Date(reset) <= new Date();
-        const pct = amount == null ? 100 : Number(amount);
-        if (stale || pct < 100) {
-          const short = formatShortReset(reset);
-          if (short) {
-            const h = node("span", short, "qbar-hint" + (stale ? " is-stale" : ""));
-            h.title = `${prefix} 重置时间：${clock.format(new Date(reset))}`;
-            hints.push(h);
+      if (!historical) {
+        const checkHint = (prefix, amount, reset) => {
+          if (!reset) return;
+          const stale = new Date(reset) <= new Date();
+          const pct = amount == null ? 100 : Number(amount);
+          if (stale || pct < 100) {
+            const short = formatShortReset(reset);
+            if (short) {
+              const h = node("span", short, "qbar-hint" + (stale ? " is-stale" : ""));
+              h.title = `${prefix} 重置时间：${clock.format(new Date(reset))}`;
+              hints.push(h);
+            }
           }
-        }
-      };
-      checkHint("5h", quota.fivePercent, quota.fiveReset);
-      checkHint("周", quota.weekPercent, quota.weekReset);
+        };
+        checkHint("5h", quota.fivePercent, quota.fiveReset);
+        checkHint("周", quota.weekPercent, quota.weekReset);
+      }
       for (const h of hints) metaRight.append(h);
       if (rightTools) metaRight.append(rightTools);
       head.append(metaRight);
@@ -345,9 +358,24 @@
         emptyBox.append(node("span", "暂无额度", "cell-secondary no-data"), tools);
         cell.append(emptyBox);
       } else {
-        const panel = node("div", "", "quota-panel");
+        const historicalStates = {
+          needs_verification: "待验证",
+          restricted: "已封号/受限",
+          ineligible: "资格/地区不符",
+        };
+        const stateText = historicalStates[account.antigravityState] || "";
+        const isHistorical = Boolean(stateText);
+        const latestSync = quotas[0]?.observedAt ? clock.format(new Date(quotas[0].observedAt)) : "未知时间";
+        const historicalReason = isHistorical
+          ? `当前账号处于「${stateText}」，以下为历史残留额度快照（原同步于 ${latestSync}），恢复可用后自动刷新`
+          : "";
+        const panel = node("div", "", "quota-panel" + (isHistorical ? " is-historical" : ""));
+        if (isHistorical) panel.title = historicalReason;
         quotas.slice(0, 3).forEach((q, idx) => {
-          panel.append(quotaCompactBlock(q, idx === 0 ? tools : null));
+          panel.append(quotaCompactBlock(q, idx === 0 ? tools : null, {
+            historical: isHistorical,
+            historicalReason,
+          }));
         });
         if (quotas.length > 3) {
           panel.append(node("span", "另 " + (quotas.length - 3) + " 组", "cell-secondary quota-more"));

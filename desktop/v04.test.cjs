@@ -2481,6 +2481,151 @@ test("auto-oauth login_only: 后台仅登录浏览器模式（留存 Cookie 不�
   assert.equal(sSelAfterClick.action, "wait");
 });
 
+test("v0.10.2 rt: ineligibleCode 优先级高于基础 Gemini 桶，且精准区分完整额度 vs 仅基础 Gemini", async () => {
+  // 1. classifyQuotaCompleteness：仅 Gemini 周桶 vs 含 5h 或 Claude/GPT
+  const basicOnly = rt.classifyQuotaCompleteness([
+    { group: "Gemini Models", fivePercent: null, weekPercent: 100, buckets: [{ window: "weekly", percent: 100 }] },
+  ]);
+  assert.equal(basicOnly.hasFullQuota, false);
+  assert.equal(basicOnly.quotaKind, "basic_gemini");
+
+  const fullClaude = rt.classifyQuotaCompleteness([
+    { group: "Gemini Models", fivePercent: 100, weekPercent: 100, buckets: [{ window: "5h", percent: 100 }] },
+    { group: "Claude and GPT models", fivePercent: 100, weekPercent: 100, buckets: [{ window: "5h", percent: 100 }] },
+  ]);
+  assert.equal(fullClaude.hasFullQuota, true);
+  assert.equal(fullClaude.quotaKind, "full");
+
+  assert.equal(rt.classifyQuotaCompleteness([]).quotaKind, "none");
+
+  // 2. loadCodeAssist 返回 UNSUPPORTED_LOCATION，但 quota 临时返回基础 Gemini 周桶 → 必须判 ineligible 而非 available
+  const ineligibleWithBasicQuota = async (url) => {
+    if (url.includes("loadCodeAssist")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          currentTier: { id: "free-tier" },
+          cloudaicompanionProject: "aicode-consumers",
+          ineligibleTiers: [{ reasonCode: "UNSUPPORTED_LOCATION", reasonMessage: "Not supported" }],
+        }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        groups: [{ displayName: "Gemini Models", buckets: [{ window: "weekly", remainingFraction: 1 }] }],
+      }),
+    };
+  };
+  const rInelig = await rt.checkAntigravityAccount({}, "ya29.inelig", ineligibleWithBasicQuota, { livePing: false });
+  assert.equal(rInelig.checkStatus, "ineligible");
+  assert.equal(rInelig.antigravityState, "ineligible");
+  assert.equal(rInelig.ineligibleCode, "UNSUPPORTED_LOCATION");
+  assert.equal(rInelig.hasFullQuota, false);
+  assert.equal(rInelig.quotaKind, "basic_gemini");
+
+  // 3. loadCodeAssist 多个 ineligibleTiers 中第 2 条含 VALIDATION_REQUIRED，且 quota 临时返回基础 Gemini 桶 → 必须判 needs_verification
+  const verifyHiddenInList = async (url) => {
+    if (url.includes("loadCodeAssist")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          currentTier: { id: "free-tier" },
+          ineligibleTiers: [
+            { reasonCode: "UNDER_AGE", reasonMessage: "Under age" },
+            { reasonCode: "VALIDATION_REQUIRED", validationUrl: "https://accounts.google.com/v3/signin/continue?sarp=1" },
+          ],
+        }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        groups: [{ displayName: "Gemini Models", buckets: [{ window: "weekly", remainingFraction: 1 }] }],
+      }),
+    };
+  };
+  const rVer = await rt.checkAntigravityAccount({}, "ya29.ver", verifyHiddenInList, { livePing: false });
+  assert.equal(rVer.checkStatus, "needs_verification");
+  assert.equal(rVer.antigravityState, "needs_verification");
+  assert.equal(rVer.validationRequired, true);
+  assert.equal(rVer.validationUrl, "https://accounts.google.com/v3/signin/continue?sarp=1");
+});
+
+test("v0.10.2 store: 一验/二验/三验状态机、完整额度历史自动回填（不误回填基础 Gemini）与 CSV 往返", () => {
+  // 1. resolveVerifyRound 状态机断言
+  assert.equal(storeMod.resolveVerifyRound({ antigravityState: "available", verifyPassCount: 1, consoleVerified: "verified" }), 0);
+  assert.equal(storeMod.resolveVerifyRound({ antigravityState: "needs_verification", verifyPassCount: 0, consoleVerified: "unknown" }), 1);
+  assert.equal(storeMod.resolveVerifyRound({ antigravityState: "needs_verification", verifyPassCount: 0, consoleVerified: "unverified" }), 1);
+  assert.equal(storeMod.resolveVerifyRound({ antigravityState: "needs_verification", verifyPassCount: 0, consoleVerified: "verified" }), 2);
+  assert.equal(storeMod.resolveVerifyRound({ antigravityState: "needs_verification", verifyPassCount: 1, consoleVerified: "verified" }), 2);
+  assert.equal(storeMod.resolveVerifyRound({ antigravityState: "needs_verification", verifyPassCount: 2, consoleVerified: "verified" }), 3);
+  assert.equal(storeMod.resolveVerifyRound({ antigravityState: "needs_verification", verifyPassCount: 3, consoleVerified: "verified" }), 4);
+
+  const dir1 = tempDir();
+  const dir2 = tempDir();
+  try {
+    const s1 = storeMod.createStore(dir1);
+    const fullUltra = s1.save({ email: "full-ultra@gmail.com", antigravityState: "available", subscription: "Google AI Ultra" });
+    const droppedUltra = s1.save({ email: "dropped-ultra@gmail.com", antigravityState: "needs_verification", subscription: "Google AI Ultra" });
+    const basicNew = s1.save({ email: "basic-new@gmail.com", antigravityState: "needs_verification", subscription: "Google AI Ultra" });
+
+    const ts = "2026-12-10T02:13:00Z";
+    // fullUltra & droppedUltra 拥有完整 Claude/GPT + 5h 桶
+    s1.saveUsage(fullUltra.id, { kind: "quota", observedAt: ts, group: "Claude and GPT models", fivePercent: "100", weekPercent: "100" });
+    s1.saveUsage(droppedUltra.id, { kind: "quota", observedAt: ts, group: "Gemini Models", fivePercent: "100", weekPercent: "100" });
+    // basicNew 仅拥有基础 Gemini 周额度（无 5h、无 Claude/GPT）
+    s1.saveUsage(basicNew.id, { kind: "quota", observedAt: ts, group: "Gemini Models", fivePercent: "", weekPercent: "100" });
+
+    // 执行自动历史回填
+    const bf1 = s1.backfillVerificationFromQuotas();
+    assert.equal(bf1.updated, 2);
+    // 再次调用应幂等
+    const bf2 = s1.backfillVerificationFromQuotas();
+    assert.equal(bf2.updated, 0);
+
+    const aFull = s1.get(fullUltra.id);
+    const aDrop = s1.get(droppedUltra.id);
+    const aBasic = s1.get(basicNew.id);
+
+    assert.equal(aFull.consoleVerified, "verified");
+    assert.equal(aFull.verifyPassCount, 1);
+    assert.equal(aDrop.consoleVerified, "verified");
+    assert.equal(aDrop.verifyPassCount, 1);
+    assert.equal(storeMod.resolveVerifyRound(aDrop), 2);
+    // 仅基础 Gemini 周额度绝不误回填为已过一验
+    assert.equal(aBasic.consoleVerified, "unknown");
+    assert.equal(aBasic.verifyPassCount, 0);
+    assert.equal(storeMod.resolveVerifyRound(aBasic), 1);
+
+    // CSV 导出与导入完整往返保留 consoleVerified 与 verifyPassCount
+    s1.save({ ...aDrop, verifyPassCount: 2 }, aDrop.id);
+    const csv = s1.exportAccountsCsv();
+    assert.ok(csv.includes("consoleVerified"));
+    assert.ok(csv.includes("verifyPassCount"));
+
+    const s2 = storeMod.createStore(dir2);
+    s2.importCsv(csv);
+    const restoredDrop = s2.getByEmail("dropped-ultra@gmail.com");
+    const restoredBasic = s2.getByEmail("basic-new@gmail.com");
+    assert.equal(restoredDrop.consoleVerified, "verified");
+    assert.equal(restoredDrop.verifyPassCount, 2);
+    assert.equal(storeMod.resolveVerifyRound(restoredDrop), 3);
+    assert.equal(restoredBasic.consoleVerified, "unknown");
+    assert.equal(restoredBasic.verifyPassCount, 0);
+
+    s1.close();
+    s2.close();
+  } finally {
+    fs.rmSync(dir1, { recursive: true, force: true });
+    fs.rmSync(dir2, { recursive: true, force: true });
+  }
+});
+
 
 
 
