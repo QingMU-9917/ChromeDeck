@@ -77,11 +77,21 @@ const state = {
     try { return localStorage.getItem("caw.classificationMode") === "filter" ? "filter" : "sidebar"; } catch { return "sidebar"; }
   })(),
   theme: (() => {
-    try { return localStorage.getItem("caw.theme") || "jade"; } catch { return "jade"; }
+    try { return localStorage.getItem("caw.theme") || "cobalt"; } catch { return "cobalt"; }
   })(),
   customAccent: (() => {
     try { return localStorage.getItem("caw.customAccent") || ""; } catch { return ""; }
   })(),
+  uiLanguage: (() => {
+    try { return localStorage.getItem("caw.uiLanguage") === "en-US" ? "en-US" : "zh-CN"; } catch { return "zh-CN"; }
+  })(),
+  minimalMode: false,
+  appVersion: "0.11.0",
+  dpapiAvailable: false,
+  defaultChrome: null,
+  antigravityEnv: null,
+  extensions: null,
+  latestRelease: null,
   density: (() => {
     try { return localStorage.getItem("caw.density") === "compact" ? "compact" : "comfortable"; } catch { return "comfortable"; }
   })(),
@@ -2042,6 +2052,22 @@ function appendAccount(row, account) {
   agChip.title = agTitle;
   row2.append(agChip);
 
+  if (state.defaultChrome?.active && state.defaultChrome.activeAccountId === account.id) {
+    const dcChip = button("★ 默认 Chrome", "chip chip-default-chrome", (e) => {
+      e.stopPropagation();
+      restoreDefaultChrome(false);
+    });
+    dcChip.title = "当前系统默认 Chrome 数据已切换为此账号（点击可一键恢复原默认 Chrome 数据）";
+    row2.append(dcChip);
+  }
+  const activeAgEmail = String(state.antigravityEnv?.activeEmail || "").toLowerCase();
+  if (activeAgEmail && activeAgEmail === String(account.email || "").toLowerCase()) {
+    const agActiveChip = node("span", "● 当前 AG", "chip chip-ag-active");
+    agActiveChip.dataset.agOnly = "1";
+    agActiveChip.title = `当前本机 Antigravity 正使用该账号（${state.antigravityEnv?.mode || ""}）`;
+    row2.append(agActiveChip);
+  }
+
   const accTags = Array.isArray(account.tags) ? account.tags : [];
   if (accTags.includes("无法降级")) {
     const bChip = button("仅扫码", "chip chip-blocker-lock", (e) => {
@@ -2518,6 +2544,22 @@ async function loadWorkspace() {
   state.proxyPool = data.proxyPool || [];
   state.fivesim = data.fivesim || null;
   state.oauthClient = data.oauthClient || null;
+  state.appVersion = data.appVersion || "0.11.0";
+  state.dpapiAvailable = Boolean(data.dpapiAvailable);
+  state.defaultChrome = data.defaultChrome || null;
+  state.antigravityEnv = data.antigravityEnv || null;
+  state.extensions = data.extensions || null;
+  state.minimalMode = Boolean(state.settings.minimalMode);
+  document.body.classList.toggle("mode-minimal", state.minimalMode);
+  if (state.settings.uiLanguage === "en-US" || state.settings.uiLanguage === "zh-CN") {
+    state.uiLanguage = state.settings.uiLanguage;
+    if (window.cdeckI18n && window.cdeckI18n.getLanguage() !== state.uiLanguage) {
+      window.cdeckI18n.setLanguage(state.uiLanguage);
+    }
+  }
+  const langToggleBtn = byId("quick-lang-toggle");
+  if (langToggleBtn) langToggleBtn.textContent = state.uiLanguage === "en-US" ? "中文" : "EN";
+  renderDefaultChromeBanner();
   state.shardxRuntime = data.shardxRuntime || null;
   state.fpTimezoneOptions = data.fpTimezoneOptions || [];
   state.fpLangOptions = data.fpLangOptions || [];
@@ -2839,6 +2881,14 @@ async function editAccount(account) {
   state.editing = account;
   form.reset();
   stopTotpTimer();
+
+  const addModeBar = byId("account-add-mode-bar");
+  if (addModeBar) addModeBar.hidden = Boolean(account);
+  const dcDetailBtn = byId("set-default-chrome-from-detail");
+  if (dcDetailBtn && account) {
+    const isDc = Boolean(state.defaultChrome?.active && state.defaultChrome.activeAccountId === account.id);
+    dcDetailBtn.textContent = isDc ? "↩ 恢复原默认 Chrome 数据" : "★ 设为默认 Chrome 数据";
+  }
 
   const values = account || {};
   form.elements.email.value = values.email || "";
@@ -3747,7 +3797,21 @@ function openSettingsDialog() {
     byId("set-prefer-socks5").checked = Boolean(cfg.preferSocks5Export);
     if (byId("set-minimize-to-tray")) byId("set-minimize-to-tray").checked = Boolean(cfg.minimizeToTray);
   }
+  if (byId("set-ui-language")) byId("set-ui-language").value = cfg.uiLanguage || "zh-CN";
+  if (byId("set-minimal-mode")) byId("set-minimal-mode").checked = Boolean(cfg.minimalMode);
+  if (byId("set-check-updates")) byId("set-check-updates").checked = cfg.checkUpdatesEnabled !== false;
+  if (byId("set-ag-exe-path")) byId("set-ag-exe-path").value = cfg.antigravityExePath || "";
+  if (byId("set-oauth-test-result")) {
+    byId("set-oauth-test-result").hidden = true;
+    byId("set-oauth-test-result").textContent = "";
+  }
   renderOAuthClientSettingsUi(state.oauthClient);
+  renderExternalExtensionsUi(state.extensions);
+  renderAntigravitySettingsStatus(state.antigravityEnv);
+  const privDetail = byId("set-privacy-detail");
+  if (privDetail) {
+    privDetail.textContent = `${state.dpapiAvailable ? "✓ Windows DPAPI 加密已启用" : "⚠ 当前环境 DPAPI 不可用"} · 数据目录：${state.dataDirectory || "本机"} · 仅请求你主动触发的 Google / 代理 / GitHub 检查端点，绝不上传任何账号或凭据。`;
+  }
 
   const sxCard = byId("set-shardx-status");
   if (state.shardxRuntime?.available) {
@@ -3794,6 +3858,10 @@ async function saveGlobalSettings(event) {
       autoQuotaIntervalMin: byId("set-auto-quota-min") ? Math.max(2, Math.min(120, Number(byId("set-auto-quota-min").value) || 8)) : 8,
       preferSocks5Export: byId("set-prefer-socks5") ? byId("set-prefer-socks5").checked : false,
       minimizeToTray: byId("set-minimize-to-tray") ? byId("set-minimize-to-tray").checked : false,
+      uiLanguage: byId("set-ui-language") ? byId("set-ui-language").value : state.uiLanguage,
+      minimalMode: byId("set-minimal-mode") ? byId("set-minimal-mode").checked : state.minimalMode,
+      checkUpdatesEnabled: byId("set-check-updates") ? byId("set-check-updates").checked : true,
+      antigravityExePath: byId("set-ag-exe-path") ? byId("set-ag-exe-path").value.trim() : "",
       theme: state.theme,
       customAccent: state.customAccent,
     };
@@ -7275,6 +7343,18 @@ function openRowContextMenu(clientX, clientY, account) {
   if (!rtPanel.isAuthorized(account.id)) {
     addItem("网页授权拿 RT", () => rtPanel.quickAuth(account, state.autoFloating, state.autoFill));
   }
+  const isDefaultChromeAcc = Boolean(state.defaultChrome?.active && state.defaultChrome.activeAccountId === account.id);
+  addItem(
+    isDefaultChromeAcc ? "↩ 恢复原默认 Chrome 数据" : "★ 设为默认 Chrome 数据",
+    () => (isDefaultChromeAcc ? restoreDefaultChrome(true) : activateDefaultChromeFor(account)),
+    { active: isDefaultChromeAcc },
+  );
+  if (!state.minimalMode) {
+    addItem("▶ 切号启动 Antigravity", () => openAntigravitySwitchDialog(account));
+    if (state.antigravityEnv?.supportsMultiInstance && hasRt) {
+      addItem("▶ 独立多开 Antigravity 实例", () => runAntigravitySwitchDirect(account, "multi_instance"));
+    }
+  }
   addSep();
   addItem("复制邮箱", () => copyText(account.email, "邮箱 " + account.email));
   if (sec?.hasPassword) addItem("复制登录密码", () => copyRowPassword(account, null));
@@ -7781,6 +7861,9 @@ loadWorkspace()
       if (st) { Object.assign(autoQuotaUi, st); renderAutoQuotaUi(); }
     }).catch(() => {});
     refreshVerifyQueueStatus().catch(() => {});
+    if (state.settings?.checkUpdatesEnabled !== false) {
+      setTimeout(() => checkForAppUpdates(false).catch(() => {}), 3500);
+    }
     setInterval(updateRowTotpCountdowns, 1000);
     setInterval(() => {
       refreshRunning();
@@ -7790,3 +7873,455 @@ loadWorkspace()
     }, 3500);
   })
   .catch((error) => message("无法加载账号工作台： " + String(error), true));
+
+// ---------------------------------------------------------------- v0.11.0 交互控制器（OAuth导入测试 / 外部扩展 / 默认Chrome热切 / AG切号 / .cdeck备份 / 更新与双语）
+
+function renderDefaultChromeBanner() {
+  const banner = byId("default-chrome-banner");
+  if (!banner) return;
+  const dc = state.defaultChrome;
+  if (!dc || !dc.active) {
+    banner.hidden = true;
+    return;
+  }
+  byId("dcb-text").textContent = `★ 默认 Chrome 已接管：${dc.activeEmail || dc.activeAccountId}`;
+  byId("dcb-sub").textContent = `原系统默认 Chrome 数据已原子备份至 ${dc.originBackupPath || "兄弟目录"}，随时可一键无损恢复。`;
+  banner.hidden = false;
+}
+
+async function activateDefaultChromeFor(account) {
+  if (!account) return;
+  if (state.running.has(account.id)) {
+    message(`请先关闭 ${account.email} 的独立浏览器窗口后再设为默认 Chrome 数据。`, true);
+    return;
+  }
+  const hasPrev = Boolean(state.defaultChrome?.active && state.defaultChrome.activeAccountId !== account.id);
+  const ok = await appConfirm(
+    `将 ${account.email} 的隔离登录态热切为系统默认 Chrome 数据吗？\n\n`
+    + (hasPrev
+      ? `当前默认 Chrome 为 ${state.defaultChrome.activeEmail}；原系统备份绝对保留不动。\n`
+      : "首次切换会将原系统默认 Chrome 数据原子重命名备份，绝不覆盖丢失。\n")
+    + "若系统默认 Chrome 正在运行，将先安全关闭系统默认 Chrome（不影响其他隔离账号窗口）。",
+    { title: "设为系统默认 Chrome 数据", confirmText: "立即切换" },
+  );
+  if (!ok) return;
+  try {
+    message(`正在切换默认 Chrome 为 ${account.email}…`);
+    const res = await invoke("default_chrome_activate", {
+      accountId: account.id,
+      writeBackPrevious: hasPrev,
+      forceClose: true,
+    });
+    state.defaultChrome = res.status || state.defaultChrome;
+    await loadWorkspace();
+    message(`✓ 默认 Chrome 已切换为 ${account.email}（同步 ${res.filesCopied || 0} 个登录态文件）。`);
+  } catch (err) {
+    message("切换默认 Chrome 失败：" + String(err.message || err), true);
+  }
+}
+
+async function restoreDefaultChrome(writeBackCurrent = false) {
+  const dc = state.defaultChrome;
+  if (!dc || !dc.active) {
+    message("当前未接管系统默认 Chrome。");
+    return;
+  }
+  const ok = await appConfirm(
+    `确定${writeBackCurrent ? "将当前浏览改动写回 " + dc.activeEmail + " 并" : ""}恢复原始系统默认 Chrome 数据吗？\n\n`
+    + "若系统默认 Chrome 正在运行，将先自动关闭再原样移回原始 User Data 目录。",
+    { title: "恢复原默认 Chrome 数据", confirmText: writeBackCurrent ? "写回并恢复" : "立即恢复" },
+  );
+  if (!ok) return;
+  try {
+    message("正在恢复原始系统默认 Chrome 数据…");
+    const res = await invoke("default_chrome_restore", {
+      writeBackCurrent: Boolean(writeBackCurrent),
+      forceClose: true,
+    });
+    state.defaultChrome = res.status || null;
+    await loadWorkspace();
+    message(`✓ 已 100% 无损恢复原始默认 Chrome 数据${res.wroteBackCurrent ? "（已回写账号改动）" : ""}。`);
+  } catch (err) {
+    message("恢复默认 Chrome 失败：" + String(err.message || err), true);
+  }
+}
+
+byId("dcb-restore-writeback")?.addEventListener("click", () => restoreDefaultChrome(true));
+byId("dcb-restore-plain")?.addEventListener("click", () => restoreDefaultChrome(false));
+byId("set-default-chrome-from-detail")?.addEventListener("click", () => {
+  if (!state.editing) return;
+  const isDc = Boolean(state.defaultChrome?.active && state.defaultChrome.activeAccountId === state.editing.id);
+  if (isDc) restoreDefaultChrome(true);
+  else activateDefaultChromeFor(state.editing);
+});
+
+// 顶栏「批量导入」一键直达 + 「+ 新增账号」弹窗顶部 Tab 切换
+byId("quick-batch-import-btn")?.addEventListener("click", () => openCardsImportDialog());
+byId("acc-mode-batch-btn")?.addEventListener("click", () => {
+  accountDialog.close();
+  openCardsImportDialog();
+});
+
+// 侧栏中/英一键切换
+byId("quick-lang-toggle")?.addEventListener("click", async () => {
+  const nextLang = state.uiLanguage === "en-US" ? "zh-CN" : "en-US";
+  state.uiLanguage = nextLang;
+  window.cdeckI18n?.setLanguage(nextLang);
+  const btn = byId("quick-lang-toggle");
+  if (btn) btn.textContent = nextLang === "en-US" ? "中文" : "EN";
+  try {
+    await invoke("settings_save", { uiLanguage: nextLang });
+  } catch { /* ignore */ }
+});
+
+// OAuth JSON 导入与连通测试
+byId("import-oauth-json-btn")?.addEventListener("click", async () => {
+  const fb = byId("settings-feedback");
+  const testEl = byId("set-oauth-test-result");
+  try {
+    const res = await invoke("oauth_client_import_json", { autoSave: true });
+    if (res?.canceled) return;
+    state.oauthClient = res.summary || state.oauthClient;
+    renderOAuthClientSettingsUi(state.oauthClient);
+    if (testEl) {
+      testEl.hidden = false;
+      testEl.className = "cell-secondary is-ok";
+      testEl.textContent = `✓ 已解析并加密保存（来源：${res.parsed?.sourceType || "JSON"}）`;
+    }
+    if (fb) { fb.classList.remove("rt-error"); fb.textContent = "✓ 已导入并保存 OAuth 客户端凭据。"; }
+    message("✓ OAuth 客户端 JSON 导入成功。");
+  } catch (err) {
+    if (testEl) {
+      testEl.hidden = false;
+      testEl.className = "cell-secondary is-err";
+      testEl.textContent = "✕ " + String(err.message || err);
+    }
+  }
+});
+
+byId("test-oauth-client-btn")?.addEventListener("click", async () => {
+  const btn = byId("test-oauth-client-btn");
+  const testEl = byId("set-oauth-test-result");
+  const cid = byId("set-oauth-client-id")?.value.trim() || "";
+  const csec = byId("set-oauth-client-secret")?.value.trim() || "";
+  if (btn) btn.disabled = true;
+  if (testEl) {
+    testEl.hidden = false;
+    testEl.className = "cell-secondary";
+    testEl.textContent = "正在连接 oauth2.googleapis.com 核验 OAuth 凭据…";
+  }
+  try {
+    const res = await invoke("oauth_client_test", { clientId: cid, clientSecret: csec });
+    if (testEl) {
+      testEl.className = res.ok ? "cell-secondary is-ok" : "cell-secondary is-err";
+      testEl.textContent = res.message || (res.ok ? "✓ 校验通过" : "✕ 校验失败");
+    }
+  } catch (err) {
+    if (testEl) {
+      testEl.className = "cell-secondary is-err";
+      testEl.textContent = "✕ 测试异常：" + String(err.message || err);
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+// 外部扩展一键挂载器 UI
+function renderExternalExtensionsUi(extInfo) {
+  const stEl = byId("set-ext-status");
+  const listEl = byId("set-ext-list");
+  if (!stEl || !listEl) return;
+  const data = extInfo || { active: null, items: [] };
+  if (data.active) {
+    stEl.textContent = `✓ 当前已挂载验证扩展：${data.active.name} v${data.active.version || "?"} (MV${data.active.manifestVersion}) · ${data.active.path}`;
+    stEl.classList.remove("is-missing");
+  } else {
+    stEl.textContent = "未挂载外部验证扩展（普通 Chrome 多开/代理/自动填表完全不受影响；如需一键按需加载扩展，点下方挂载目录或 ZIP）。";
+    stEl.classList.add("is-missing");
+  }
+  listEl.replaceChildren();
+  for (const item of data.items || []) {
+    const row = node("div", "", "ext-item-row" + (item.active ? " is-active" : ""));
+    const info = node("div", "", "ext-item-info");
+    info.append(
+      node("span", `${item.active ? "● " : ""}${item.name} v${item.version || "?"}${item.managed ? "（工作台托管）" : "（外部路径）"}`, "ext-item-title"),
+      node("span", item.path, "ext-item-path"),
+    );
+    const acts = node("div", "", "ext-item-acts");
+    if (!item.active) {
+      acts.append(button("设为生效", "mini-btn", async () => {
+        state.extensions = await invoke("ext_select_active", { path: item.path });
+        renderExternalExtensionsUi(state.extensions);
+        message(`✓ 已切换生效扩展为 ${item.name}。`);
+      }));
+    }
+    if (item.managed) {
+      acts.append(button("移除", "mini-btn danger-mini", async () => {
+        const res = await invoke("ext_remove", { path: item.path });
+        state.extensions = res.extensions;
+        renderExternalExtensionsUi(state.extensions);
+        message(`✓ 已移除托管扩展 ${item.name}。`);
+      }));
+    }
+    row.append(info, acts);
+    listEl.append(row);
+  }
+}
+
+byId("ext-install-dir-btn")?.addEventListener("click", async () => {
+  try {
+    const res = await invoke("ext_install_dir", {});
+    if (res?.canceled) return;
+    state.extensions = res.extensions;
+    renderExternalExtensionsUi(state.extensions);
+    message(`✓ 已挂载外部扩展：${res.installed?.name || ""} v${res.installed?.version || ""}`);
+  } catch (err) {
+    message("挂载扩展失败：" + String(err.message || err), true);
+  }
+});
+byId("ext-install-zip-btn")?.addEventListener("click", async () => {
+  try {
+    const res = await invoke("ext_install_zip", {});
+    if (res?.canceled) return;
+    state.extensions = res.extensions;
+    renderExternalExtensionsUi(state.extensions);
+    message(`✓ 已从 ZIP 导入并挂载扩展：${res.installed?.name || ""} v${res.installed?.version || ""}`);
+  } catch (err) {
+    message("导入扩展 ZIP 失败：" + String(err.message || err), true);
+  }
+});
+byId("ext-reset-auto-btn")?.addEventListener("click", async () => {
+  try {
+    state.extensions = await invoke("ext_select_active", { path: "" });
+    renderExternalExtensionsUi(state.extensions);
+    message("✓ 已恢复外部扩展自动检测。");
+  } catch (err) {
+    message(String(err.message || err), true);
+  }
+});
+
+// Antigravity 安装状态展示与一键切号弹窗
+function renderAntigravitySettingsStatus(env) {
+  const el = byId("set-ag-status");
+  if (!el) return;
+  if (!env || env.mode === "not_installed") {
+    el.textContent = "未自动检测到 Antigravity.exe（可手动选择路径，或直接使用默认 Chrome 热切）。";
+  } else if (env.mode === "vscdb_1x") {
+    el.textContent = `✓ 已检测到 Antigravity 1.x（支持 RT 静默直写切号 & 独立多开）${env.activeEmail ? ` · 当前：${env.activeEmail}` : ""}`;
+  } else {
+    el.textContent = `✓ 已检测到 Antigravity 2.0 桌面版（将自动联动默认 Chrome 热切秒登）· ${env.exePath}`;
+  }
+}
+
+byId("pick-ag-exe-btn")?.addEventListener("click", async () => {
+  try {
+    const res = await invoke("antigravity_pick_exe", {});
+    if (res?.canceled) return;
+    if (byId("set-ag-exe-path")) byId("set-ag-exe-path").value = res.exePath || "";
+    state.antigravityEnv = res.env || state.antigravityEnv;
+    renderAntigravitySettingsStatus(state.antigravityEnv);
+    message("✓ 已保存 Antigravity 可执行文件路径。");
+  } catch (err) {
+    message(String(err.message || err), true);
+  }
+});
+
+const agSwitchDialog = byId("ag-switch-dialog");
+let agSwitchTargetAccount = null;
+
+async function openAntigravitySwitchDialog(account) {
+  if (!account || !agSwitchDialog) return;
+  agSwitchTargetAccount = account;
+  byId("ag-switch-subtitle").textContent = `目标账号：${account.email}${rtPanel.hasToken(account.id) ? " · 已保存 RT" : " · 未存 RT（建议走默认 Chrome 联动）"}`;
+  byId("ag-switch-feedback").textContent = "";
+  byId("ag-switch-feedback").classList.remove("rt-error");
+  try {
+    state.antigravityEnv = await invoke("antigravity_detect", {});
+  } catch { /* use cached */ }
+  const env = state.antigravityEnv || {};
+  const card = byId("ag-switch-env-card");
+  if (env.mode === "vscdb_1x") {
+    card.textContent = `✓ 检测到 Antigravity 1.x（state.vscdb 就绪）：支持刷最新 AT 后零登录直写切号，也支持独立目录多开。${env.activeEmail ? `当前激活：${env.activeEmail}` : ""}`;
+    card.classList.remove("is-missing");
+  } else if (env.mode === "v2_desktop") {
+    card.textContent = `✓ 检测到 Antigravity 2.0 桌面版（${env.exePath}）：智能模式将自动把 ${account.email} 设为默认 Chrome 数据并启动 Antigravity，点「通过 Google 继续」即自动登录。`;
+    card.classList.remove("is-missing");
+  } else {
+    card.textContent = "⚠ 未检测到本机 Antigravity.exe：可在「全局设置 → 5」指定路径，或直接选择 2.0 模式仅切换默认 Chrome 数据。";
+    card.classList.add("is-missing");
+  }
+  byId("ag-switch-strategy").value = "auto";
+  if (!agSwitchDialog.open) agSwitchDialog.showModal();
+}
+
+async function runAntigravitySwitchDirect(account, strategy = "auto", forceClose = true) {
+  message(`正在为 ${account.email} 切号并启动 Antigravity…`);
+  try {
+    const res = await invoke("antigravity_switch", {
+      accountId: account.id,
+      strategy,
+      forceClose,
+      launch: true,
+    });
+    state.antigravityEnv = res.env || state.antigravityEnv;
+    await loadWorkspace();
+    const labelMap = {
+      vscdb_inject: "1.x 直写 RT 静默切号",
+      multi_instance: "1.x 独立多实例启动",
+      default_chrome_launch: "2.0 联动默认 Chrome 启动",
+    };
+    message(`✓ 已完成 ${account.email} 的 ${labelMap[res.strategy] || res.strategy}！`);
+    return res;
+  } catch (err) {
+    message("切号启动失败：" + String(err.message || err), true);
+    throw err;
+  }
+}
+
+byId("ag-switch-close")?.addEventListener("click", () => agSwitchDialog?.close());
+byId("ag-switch-cancel")?.addEventListener("click", () => agSwitchDialog?.close());
+byId("switch-ag-from-detail")?.addEventListener("click", () => {
+  if (!state.editing) return;
+  const target = state.editing;
+  accountDialog.close();
+  openAntigravitySwitchDialog(target);
+});
+byId("ag-switch-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!agSwitchTargetAccount) return;
+  const fb = byId("ag-switch-feedback");
+  const btn = byId("ag-switch-run");
+  const strategy = byId("ag-switch-strategy").value || "auto";
+  const forceClose = byId("ag-switch-force-close").checked;
+  btn.disabled = true;
+  fb.classList.remove("rt-error");
+  fb.textContent = "正在刷新凭据并执行切号启动…";
+  try {
+    await runAntigravitySwitchDirect(agSwitchTargetAccount, strategy, forceClose);
+    agSwitchDialog.close();
+  } catch (err) {
+    fb.classList.add("rt-error");
+    fb.textContent = String(err.message || err);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// 跨机加密备份 / 还原弹窗 (.cdeck)
+const cdeckDialog = byId("cdeck-backup-dialog");
+let cdeckTab = "export";
+
+function setCdeckTab(tab) {
+  cdeckTab = tab === "import" ? "import" : "export";
+  byId("cdeck-tab-export")?.classList.toggle("is-active", cdeckTab === "export");
+  byId("cdeck-tab-import")?.classList.toggle("is-active", cdeckTab === "import");
+  if (byId("cdeck-pane-export")) byId("cdeck-pane-export").hidden = cdeckTab !== "export";
+  if (byId("cdeck-pane-import")) byId("cdeck-pane-import").hidden = cdeckTab !== "import";
+  if (byId("cdeck-submit")) {
+    byId("cdeck-submit").textContent = cdeckTab === "export" ? "选择路径并导出 .cdeck" : "选择 .cdeck 文件并还原";
+  }
+  const fb = byId("cdeck-feedback");
+  if (fb) { fb.textContent = ""; fb.classList.remove("rt-error"); }
+}
+
+function openCdeckBackupDialog(initialTab = "export") {
+  if (!cdeckDialog) return;
+  if (byId("cdeck-export-pass")) byId("cdeck-export-pass").value = "";
+  if (byId("cdeck-export-pass2")) byId("cdeck-export-pass2").value = "";
+  if (byId("cdeck-import-pass")) byId("cdeck-import-pass").value = "";
+  setCdeckTab(initialTab);
+  if (!cdeckDialog.open) cdeckDialog.showModal();
+}
+
+byId("open-cdeck-backup-btn")?.addEventListener("click", () => openCdeckBackupDialog("export"));
+byId("cdeck-export-btn")?.addEventListener("click", () => { settingsDialog.close(); openCdeckBackupDialog("export"); });
+byId("cdeck-import-btn")?.addEventListener("click", () => { settingsDialog.close(); openCdeckBackupDialog("import"); });
+byId("cdeck-tab-export")?.addEventListener("click", () => setCdeckTab("export"));
+byId("cdeck-tab-import")?.addEventListener("click", () => setCdeckTab("import"));
+byId("cdeck-close")?.addEventListener("click", () => cdeckDialog?.close());
+byId("cdeck-cancel")?.addEventListener("click", () => cdeckDialog?.close());
+byId("cdeck-backup-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fb = byId("cdeck-feedback");
+  const btn = byId("cdeck-submit");
+  fb.classList.remove("rt-error");
+  btn.disabled = true;
+  try {
+    if (cdeckTab === "export") {
+      const p1 = byId("cdeck-export-pass").value;
+      const p2 = byId("cdeck-export-pass2").value;
+      if (p1.length < 6) throw new Error("加密口令至少需要 6 位字符。");
+      if (p1 !== p2) throw new Error("两次输入的加密口令不一致。");
+      fb.textContent = "正在加密打包整库数据…";
+      const res = await invoke("cdeck_export_backup", { passphrase: p1 });
+      if (res?.canceled) { fb.textContent = ""; return; }
+      const c = res.counts || {};
+      const msg = `✓ 导出成功（${c.accounts || 0} 账号 · ${c.secrets || 0} 凭据 · ${c.rt || 0} RT · ${c.proxies || 0} 代理）`;
+      fb.textContent = msg;
+      message(msg);
+    } else {
+      const p = byId("cdeck-import-pass").value;
+      const mode = byId("cdeck-import-mode").value || "merge";
+      if (!p) throw new Error("请输入备份解密口令。");
+      if (mode === "replace") {
+        const ok = await appConfirm("覆盖模式将用备份内容替换当前列表（清理不在备份中的旧账号）。确认继续吗？", {
+          title: "确认覆盖还原",
+          confirmText: "继续选择备份文件",
+          danger: true,
+        });
+        if (!ok) return;
+      }
+      fb.textContent = "正在解密并重新以本机 DPAPI 加密入库…";
+      const res = await invoke("cdeck_import_backup", { passphrase: p, mode });
+      if (res?.canceled) { fb.textContent = ""; return; }
+      await loadWorkspace();
+      const s = res.stats || {};
+      const msg = `✓ 还原完成：新增 ${s.accountsCreated || 0} / 更新 ${s.accountsUpdated || 0} 账号，恢复 ${s.secretsRestored || 0} 凭据、${s.rtRestored || 0} RT、${s.proxiesRestored || 0} 代理。`;
+      fb.textContent = msg;
+      message(msg);
+    }
+  } catch (err) {
+    fb.classList.add("rt-error");
+    fb.textContent = String(err.message || err);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// 轻量级 GitHub Release 更新检测
+async function checkForAppUpdates(manual = false) {
+  const stEl = byId("set-update-status");
+  if (manual && stEl) stEl.textContent = "正在检查 GitHub Release…";
+  try {
+    const res = await invoke("check_github_update", { force: manual });
+    state.latestRelease = res;
+    if (res?.hasUpdate) {
+      const dismissed = (() => { try { return localStorage.getItem("caw.dismissedUpdate"); } catch { return ""; } })();
+      if (manual || dismissed !== res.latestVersion) {
+        const banner = byId("update-banner");
+        if (banner) {
+          byId("update-banner-text").textContent = `发现新版本 v${res.latestVersion}（当前 v${res.currentVersion}）`;
+          banner.hidden = false;
+        }
+      }
+      if (stEl) stEl.textContent = `发现新版本 v${res.latestVersion}`;
+    } else if (manual && stEl) {
+      stEl.textContent = res?.ok ? `✓ 已是最新版本（v${res.currentVersion}）` : `检测失败：${res?.error || "网络异常"}`;
+    }
+  } catch (err) {
+    if (manual && stEl) stEl.textContent = "检查失败：" + String(err.message || err);
+  }
+}
+
+byId("check-update-now-btn")?.addEventListener("click", () => checkForAppUpdates(true));
+byId("update-banner-open")?.addEventListener("click", () => {
+  const url = state.latestRelease?.releaseUrl || "https://github.com/QingMU-9917/ChromeDeck/releases";
+  invoke("open_external_url", { url }).catch(() => {});
+});
+byId("update-banner-dismiss")?.addEventListener("click", () => {
+  const banner = byId("update-banner");
+  if (banner) banner.hidden = true;
+  if (state.latestRelease?.latestVersion) {
+    try { localStorage.setItem("caw.dismissedUpdate", state.latestRelease.latestVersion); } catch { /* ignore */ }
+  }
+});

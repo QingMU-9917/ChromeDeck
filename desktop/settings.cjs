@@ -27,8 +27,13 @@ const DEFAULT_SETTINGS = {
   preferSocks5Export: false,
   classificationMode: "sidebar",
   customGroups: [],
-  theme: "jade",
+  theme: "cobalt",
   customAccent: "",
+  uiLanguage: "zh-CN",
+  minimalMode: false,
+  antigravityExePath: "",
+  customQrExtensionDir: "",
+  checkUpdatesEnabled: true,
   minimizeToTray: false,
   windowBounds: null,
   floatingPrefs: null,
@@ -38,6 +43,7 @@ const VALID_NET = new Set(["system", "direct", "proxy"]);
 const VALID_ENGINES = new Set(["chrome", "shardx"]);
 const VALID_CLASSIFICATION_MODES = new Set(["sidebar", "filter"]);
 const VALID_THEMES = new Set(["jade", "cobalt", "amber", "iris", "rose", "obsidian", "aurora", "nordic"]);
+const VALID_LANGUAGES = new Set(["zh-CN", "en-US"]);
 
 function normalizeHexColor(raw) {
   const s = String(raw || "").trim();
@@ -86,6 +92,7 @@ function normalizeFloatingPrefs(raw) {
     opacity,
     alwaysOnTop: raw.alwaysOnTop !== false,
     runningOnly: Boolean(raw.runningOnly),
+    compact: Boolean(raw.compact),
   };
 }
 
@@ -109,8 +116,13 @@ function normalizeSettings(raw) {
     preferSocks5Export: Boolean(base.preferSocks5Export),
     classificationMode: VALID_CLASSIFICATION_MODES.has(base.classificationMode) ? base.classificationMode : "sidebar",
     customGroups: normalizeCustomGroups(base.customGroups),
-    theme: VALID_THEMES.has(base.theme) ? base.theme : "jade",
+    theme: VALID_THEMES.has(base.theme) ? base.theme : "cobalt",
     customAccent: normalizeHexColor(base.customAccent),
+    uiLanguage: VALID_LANGUAGES.has(base.uiLanguage) ? base.uiLanguage : "zh-CN",
+    minimalMode: Boolean(base.minimalMode),
+    antigravityExePath: String(base.antigravityExePath || "").trim(),
+    customQrExtensionDir: String(base.customQrExtensionDir || "").trim(),
+    checkUpdatesEnabled: base.checkUpdatesEnabled !== false,
     minimizeToTray: Boolean(base.minimizeToTray),
     windowBounds: normalizeWindowBounds(base.windowBounds),
     floatingPrefs: normalizeFloatingPrefs(base.floatingPrefs),

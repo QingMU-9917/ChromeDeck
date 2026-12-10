@@ -200,12 +200,23 @@
         );
         const oauthNewBtn = button(oauthPending ? "等待网页授权中…" : "网页授权登录新号", "button primary", () => startWebOAuth());
         oauthNewBtn.disabled = busy || oauthPending;
+        const importAgBtn = button("从本机 Antigravity 导入当前账号 RT", "button", async () => {
+          say("正在读取本机 Antigravity state.vscdb…");
+          try {
+            const res = await invoke("antigravity_import_current", {});
+            await loadWorkspace();
+            say(`✓ 已从本机 Antigravity 导入 ${res.email}${res.created ? "（已自动建号）" : ""} 的 RT。`);
+            message(`✓ 已从本机 Antigravity 导入 ${res.email} 的 RT。`);
+          } catch (err) {
+            say(String(err.message || err), true);
+          }
+        });
         const exportCpaBtn = button("导出 CPA 认证包 (.zip)", "button", () => exportCpa(null, true));
         const exportAllBtn = button("导出全部 RT 备份 (.json)", "button", () => exportAll());
         for (const el of [exportCpaBtn, exportAllBtn]) {
           el.disabled = busy || statuses.size === 0;
         }
-        actionsBox.append(oauthNewBtn, exportCpaBtn, exportAllBtn);
+        actionsBox.append(oauthNewBtn, importAgBtn, exportCpaBtn, exportAllBtn);
         return;
       }
 

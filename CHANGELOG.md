@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.11.0
+
+### New Features
+- **One-Click "Set as Default Chrome Data / Lossless Restore"** (`desktop/default-chrome.cjs`): Atomically backs up `%LOCALAPPDATA%\Google\Chrome\User Data` on first swap (never overwriting the original backup), migrates `Local State` + essential login state in ~1–2s (skipping cache bloat), supports optional write-back of new cookies, and displays a persistent top banner for 100% lossless restoration.
+- **Integrated Antigravity Account Switcher & Multi-Instance Launcher** (`desktop/antigravity-switch.cjs`): Auto-detects Antigravity 1.x (`state.vscdb` zero-dependency Protobuf injection with 3-slot rolling backup, live token refresh, `--user-data-dir` multi-instance launch, and reverse RT import) as well as Antigravity 2.0 (seamless default-Chrome-linked sign-in).
+- **Cross-PC Encrypted Workspace Backup (`.cdeck`)** (`desktop/backup-cdeck.cjs`): Password-derived `scrypt` + `AES-256-GCM` authenticated archive bundling accounts, quotas, passwords, 2FA secrets, RTs, proxy pool, and settings — re-encrypts cleanly under target machine Windows DPAPI on merge or replace restore.
+- **Bilingual Live UI (`zh-CN` / `en-US`) & Minimal Generic Mode**: Instant one-click `中/EN` switcher across main workspace and floating window (`src/renderer/i18n.js`), plus a Minimal Generic Mode toggle in Settings to hide vertical modules for pure Chrome multi-profile users.
+- **OAuth JSON Import & Connectivity Probe + External Extension Manager**: One-click import of Google Cloud `client_secret_*.json` (or `.env`), live endpoint verification, collapsible setup guide, and folder/ZIP external Chrome extension mounter (`data/extensions/`) with local privacy audit card.
+- **Background Auto Browser Login (`login_only`)**: Silently log RT-imported accounts into their isolated Chrome/ShardX profiles offscreen without modifying stored RTs.
+- **Multi-Round Verification State Machine & Stale Quota Grayout**: Separates 1st / 2nd / 3rd verification rounds (`待一验` / `待二验` / `待三验`) with Cloud Shell terminal detection, grays out historical quota snapshots (`旧记录`) when accounts require verification or are restricted, and prioritizes `ineligibleCode` above basic Gemini-only buckets.
+- **Payments Profile Details & Auto-Close + Lightweight GitHub Update Checker**: Automated payments `reauthprompt` verification, full payments profile details extraction, single/batch auto-close payments profile, and optional GitHub Release update notification.
+- **Default Theme & UX Polish**: New installs now default to **Cobalt (`钴蓝工坊`)**, with direct topbar **Batch Import** access and a dual-tab switcher inside the **Add Account** modal.
+
+### Bug Fixes
+- **Fixed [#1](https://github.com/QingMU-9917/ChromeDeck/issues/1)**: Closing the main window with `minimizeToTray` disabled left a zombie tray process where double-clicking `ChromeDeck.exe` or clicking tray "Show Main Window" failed to reopen the window. `window-all-closed` now respects `minimizeToTray`, and both `second-instance` and tray clicks now invoke `showOrCreateMainWindow()` to restore or recreate the window reliably.
+- **Fixed Win32 Floating Window Collapse**: Temporarily toggles `setResizable(true)` + `setMinimumSize` around `setBounds()` in `desktop/floating.cjs` so Windows DWM collapses the floating panel cleanly to 46px without leaving a blank frame, and persists compact state.
+- **Fixed Autofill / Auto-OAuth URL Query False Positives**: Strips query parameters before matching URL patterns, eliminating false 2FA hits on `%2Fauth` / `%2Faccounts` and false logged-in hits on `?continue=myaccount...`.
+
 ## v0.10.0
 
 ### Highlights

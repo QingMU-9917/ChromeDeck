@@ -1,6 +1,6 @@
 "use strict";
 
-const { app, BrowserWindow, ipcMain, safeStorage, net, session, shell, Tray, Menu, nativeImage, Notification, screen } = require("electron");
+const { app, BrowserWindow, ipcMain, safeStorage, net, session, shell, Tray, Menu, nativeImage, Notification, screen, dialog } = require("electron");
 const crypto = require("node:crypto");
 const { existsSync, mkdirSync, readFileSync } = require("node:fs");
 const nodeNet = require("node:net");
@@ -8,9 +8,12 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
 const autofillMod = require("./autofill.cjs");
+const antigravitySwitchMod = require("./antigravity-switch.cjs");
 const autoOAuthMod = require("./auto-oauth.cjs");
+const backupCdeckMod = require("./backup-cdeck.cjs");
 const batchImportMod = require("./batch-import.cjs");
 const browser = require("./browser.cjs");
+const defaultChromeMod = require("./default-chrome.cjs");
 const fingerprintMod = require("./fingerprint.cjs");
 const fivesimMod = require("./fivesim.cjs");
 const floatingMod = require("./floating.cjs");
@@ -24,9 +27,11 @@ const secretsMod = require("./secrets.cjs");
 const settingsMod = require("./settings.cjs");
 const storeMod = require("./store.cjs");
 const trashMod = require("./trash.cjs");
+const updaterMod = require("./updater.cjs");
 const verifyMod = require("./verify.cjs");
 const verifyFlowMod = require("../lib/verify-flow.js");
 const { buildZip } = require("./zip.cjs");
+const APP_VERSION = String(require("../package.json").version || "0.11.0");
 
 function resolveDataDirectory() {
   const override = process.env.CHROME_ACCOUNT_WORKSPACE_DATA_DIR;
@@ -88,6 +93,8 @@ let verifyController = null;
 let verifyQueue = null;
 let trashStore = null;
 let oauthClientStore = null;
+let defaultChromeMgr = null;
+let antigravitySwitcher = null;
 let tray = null;
 let isQuitting = false;
 let trayTipShown = false;
@@ -147,6 +154,24 @@ function getVerifyQueue() {
 function getTrashStore() {
   if (!trashStore) throw new Error("回收站备份尚未就绪，请稍后重试。");
   return trashStore;
+}
+function getDefaultChrome() {
+  if (!defaultChromeMgr) {
+    defaultChromeMgr = defaultChromeMod.createDefaultChromeManager({
+      dataDirectory: getStore().directory,
+    });
+  }
+  return defaultChromeMgr;
+}
+function getAntigravitySwitcher() {
+  if (!antigravitySwitcher) {
+    antigravitySwitcher = antigravitySwitchMod.createAntigravitySwitcher({
+      dataDirectory: getStore().directory,
+      getCustomExePath: () => getSettingsStore().get().antigravityExePath || "",
+      defaultChromeManager: getDefaultChrome(),
+    });
+  }
+  return antigravitySwitcher;
 }
 
 function resolveEffectiveProxy(account) {
@@ -307,6 +332,8 @@ async function handleWorkspaceData(args) {
     hasBrowserProfile: hasAccountBrowserProfile(acc),
   }));
   return {
+    appVersion: APP_VERSION,
+    dpapiAvailable: cipher.available,
     accounts,
     customGroups: collectCustomGroups(accounts),
     usage: s.usageOverview(args?.day || null),
@@ -316,6 +343,9 @@ async function handleWorkspaceData(args) {
     proxyPool: getProxyPool().list().items,
     fivesim: getFiveSimStore().getPublic(),
     oauthClient: rt.getDefaultClientSummary(),
+    extensions: verifyMod.listInstalledExtensions(s.directory, cfg.customQrExtensionDir || ""),
+    defaultChrome: getDefaultChrome().getStatus(),
+    antigravityEnv: getAntigravitySwitcher().detectEnvironment(),
     shardxRuntime: getShardXRuntime(),
     fpTimezoneOptions: fingerprintMod.TIMEZONE_OPTIONS,
     fpLangOptions: fingerprintMod.LANG_OPTIONS,
@@ -1201,7 +1231,10 @@ async function launchQueueAccountBrowser(accountId, targetUrl = queueMod.CONSOLE
     bridgeProxyUrl = bridge.localUrl;
   }
 
-  const extInfo = verifyMod.resolveQrSmsHelperDir({ dataDirectory: s.directory });
+  const extInfo = verifyMod.resolveQrSmsHelperDir({
+    dataDirectory: s.directory,
+    overrideDir: getSettingsStore().get().customQrExtensionDir || "",
+  });
   const port = await allocateQueueFreePort();
   const extraArgs = [`--remote-debugging-port=${port}`];
   if (opts?.offscreen) {
@@ -1662,6 +1695,7 @@ async function handleVerifyAntigravity(args) {
     profileDir,
     bridgeProxyUrl,
     dataDirectory: s.directory,
+    overrideExtDir: getSettingsStore().get().customQrExtensionDir || "",
     targetUrl: args?.url || verifyMod.ANTIGRAVITY_VERIFY_URL,
     browserOptions: getBrowserEnvOptions(account),
   });
@@ -2392,8 +2426,10 @@ function getFloatingPayload(accountId) {
     accountId: account.id,
     email: account.email,
     name: account.name || "",
-    theme: cfg.theme || "jade",
+    theme: cfg.theme || "cobalt",
     customAccent: cfg.customAccent || "",
+    uiLanguage: cfg.uiLanguage || "zh-CN",
+    minimalMode: Boolean(cfg.minimalMode),
     recoveryEmail: account.recoveryEmail || "",
     profileColor: account.profileColor || "",
     region: account.region || "",
@@ -4159,6 +4195,303 @@ const handlers = {
     oauthClientStore.clear();
     return rt.setDefaultClientCredentials({ clientId: "", clientSecret: "" });
   },
+  oauth_client_import_json: async (args) => {
+    if (!oauthClientStore) throw new Error("OAuth 凭据库尚未就绪，请稍后重试。");
+    let rawText = String(args?.text || "").trim();
+    let pickedFile = "";
+    if (!rawText) {
+      const pick = await dialog.showOpenDialog(window || null, {
+        title: "选择 Google OAuth 客户端 JSON 凭据文件",
+        properties: ["openFile"],
+        filters: [
+          { name: "JSON / 配置文件", extensions: ["json", "txt", "env"] },
+          { name: "所有文件", extensions: ["*"] },
+        ],
+      });
+      if (pick.canceled || !pick.filePaths?.length) return { canceled: true };
+      pickedFile = pick.filePaths[0];
+      rawText = readFileSync(pickedFile, "utf8");
+    }
+    const parsed = rt.parseOAuthClientJson(rawText);
+    let summary = rt.getDefaultClientSummary();
+    if (args?.autoSave !== false) {
+      const saved = oauthClientStore.save({
+        clientId: parsed.clientId,
+        clientSecret: parsed.clientSecret,
+        keepExistingSecret: !parsed.clientSecret,
+      });
+      summary = rt.setDefaultClientCredentials(saved);
+    }
+    return { canceled: false, pickedFile, parsed, summary };
+  },
+  oauth_client_test: async (args) => {
+    const cur = rt.resolveDefaultClientCredentials();
+    const clientId = String(args?.clientId || "").trim() || cur.clientId;
+    const clientSecret = String(args?.clientSecret || "").trim() || cur.clientSecret;
+    const doFetch = async (url, options) => {
+      try {
+        return await net.fetch(url, options);
+      } catch (err) {
+        if (err?.name === "AbortError") throw err;
+        return fetch(url, options);
+      }
+    };
+    return rt.testOAuthClientCredentials({ clientId, clientSecret }, doFetch);
+  },
+  ext_list: async () => {
+    const cfg = getSettingsStore().get();
+    return verifyMod.listInstalledExtensions(getStore().directory, cfg.customQrExtensionDir || "");
+  },
+  ext_install_dir: async (args) => {
+    let dirPath = String(args?.dirPath || "").trim();
+    if (!dirPath) {
+      const pick = await dialog.showOpenDialog(window || null, {
+        title: "选择包含 manifest.json 的 Chrome 扩展文件夹",
+        properties: ["openDirectory"],
+      });
+      if (pick.canceled || !pick.filePaths?.length) return { canceled: true };
+      dirPath = pick.filePaths[0];
+    }
+    const installed = verifyMod.installExtensionFromDirectory(dirPath, getStore().directory);
+    getSettingsStore().save({ customQrExtensionDir: installed.path });
+    return {
+      canceled: false,
+      installed,
+      extensions: verifyMod.listInstalledExtensions(getStore().directory, installed.path),
+    };
+  },
+  ext_install_zip: async (args) => {
+    let zipPath = String(args?.zipPath || "").trim();
+    if (!zipPath) {
+      const pick = await dialog.showOpenDialog(window || null, {
+        title: "选择 Chrome 扩展压缩包 (.zip)",
+        properties: ["openFile"],
+        filters: [{ name: "ZIP 压缩包", extensions: ["zip"] }],
+      });
+      if (pick.canceled || !pick.filePaths?.length) return { canceled: true };
+      zipPath = pick.filePaths[0];
+    }
+    const installed = verifyMod.installExtensionFromZip(zipPath, getStore().directory);
+    getSettingsStore().save({ customQrExtensionDir: installed.path });
+    return {
+      canceled: false,
+      installed,
+      extensions: verifyMod.listInstalledExtensions(getStore().directory, installed.path),
+    };
+  },
+  ext_select_active: async (args) => {
+    const extPath = String(args?.path || "").trim();
+    getSettingsStore().save({ customQrExtensionDir: extPath });
+    return verifyMod.listInstalledExtensions(getStore().directory, extPath);
+  },
+  ext_remove: async (args) => {
+    const extPath = String(args?.path || "").trim();
+    const res = verifyMod.removeInstalledExtension(extPath, getStore().directory);
+    const curCustom = getSettingsStore().get().customQrExtensionDir || "";
+    if (curCustom && path.resolve(curCustom).toLowerCase() === path.resolve(extPath).toLowerCase()) {
+      getSettingsStore().save({ customQrExtensionDir: "" });
+    }
+    return {
+      ...res,
+      extensions: verifyMod.listInstalledExtensions(getStore().directory, getSettingsStore().get().customQrExtensionDir || ""),
+    };
+  },
+  default_chrome_status: async () => getDefaultChrome().getStatus(),
+  default_chrome_activate: async (args) => {
+    const accountId = String(args?.accountId || "").trim();
+    if (!accountId) throw new Error("缺少账号标识。");
+    const account = getStore().get(accountId);
+    const sourceProfileDir = accountProfileDir(account);
+    if (browser.isProfileRunning(sourceProfileDir)) {
+      throw new Error(`账号 ${account.email} 的独立浏览器窗口正在运行，请先关闭该窗口再设为默认 Chrome 数据。`);
+    }
+    const res = getDefaultChrome().activateAccount({
+      account,
+      sourceProfileDir,
+      writeBackPrevious: Boolean(args?.writeBackPrevious),
+      forceClose: Boolean(args?.forceClose),
+    });
+    if (window && !window.isDestroyed()) {
+      try { window.webContents.send("account-workspace:refresh"); } catch { /* ignore */ }
+    }
+    return res;
+  },
+  default_chrome_restore: async (args) => {
+    const res = getDefaultChrome().restoreOriginal({
+      writeBackCurrent: Boolean(args?.writeBackCurrent),
+      forceClose: Boolean(args?.forceClose),
+    });
+    if (window && !window.isDestroyed()) {
+      try { window.webContents.send("account-workspace:refresh"); } catch { /* ignore */ }
+    }
+    return res;
+  },
+  antigravity_detect: async () => getAntigravitySwitcher().detectEnvironment(),
+  antigravity_pick_exe: async () => {
+    const pick = await dialog.showOpenDialog(window || null, {
+      title: "选择 Antigravity.exe 可执行文件",
+      properties: ["openFile"],
+      filters: [{ name: "可执行文件", extensions: ["exe"] }],
+    });
+    if (pick.canceled || !pick.filePaths?.length) return { canceled: true };
+    const exePath = pick.filePaths[0];
+    getSettingsStore().save({ antigravityExePath: exePath });
+    return { canceled: false, exePath, env: getAntigravitySwitcher().detectEnvironment() };
+  },
+  antigravity_switch: async (args) => {
+    const accountId = String(args?.accountId || "").trim();
+    if (!accountId) throw new Error("缺少账号标识。");
+    const account = getStore().get(accountId);
+    const switcher = getAntigravitySwitcher();
+    const env = switcher.detectEnvironment();
+    const reqStrategy = String(args?.strategy || "auto");
+    const willInject = reqStrategy === "vscdb_inject"
+      || reqStrategy === "multi_instance"
+      || (reqStrategy === "auto" && env.vscdbPath);
+
+    let accessToken = "";
+    let refreshToken = "";
+    let expiresAtSec = 0;
+
+    if (willInject) {
+      const rec = getVault().get(accountId);
+      if (rec?.refreshToken) {
+        refreshToken = rec.refreshToken;
+        try {
+          const doFetch = await transportForAccount(accountId);
+          const ensured = await rtEnsureToken(accountId, doFetch);
+          accessToken = ensured.record.accessToken || "";
+          expiresAtSec = ensured.record.expiresAt ? Math.floor(Date.parse(ensured.record.expiresAt) / 1000) : 0;
+        } catch (err) {
+          if (rec.accessToken) {
+            accessToken = rec.accessToken;
+            expiresAtSec = rec.expiresAt ? Math.floor(Date.parse(rec.expiresAt) / 1000) : 0;
+          } else {
+            throw err;
+          }
+        }
+      } else if (reqStrategy !== "auto") {
+        throw new Error(`账号 ${account.email} 尚未保存 RT，无法直写切号。`);
+      }
+    }
+
+    const res = switcher.switchAndLaunch({
+      account,
+      accessToken,
+      refreshToken,
+      expiresAtSec,
+      sourceProfileDir: accountProfileDir(account),
+      strategy: reqStrategy,
+      forceClose: args?.forceClose !== false,
+      launch: args?.launch !== false,
+    });
+    if (window && !window.isDestroyed()) {
+      try { window.webContents.send("account-workspace:refresh"); } catch { /* ignore */ }
+    }
+    return res;
+  },
+  antigravity_import_current: async () => {
+    const auth = getAntigravitySwitcher().readCurrentAuth();
+    let email = String(auth.email || "").trim().toLowerCase();
+    if (!email && auth.accessToken) {
+      try {
+        const id = await rt.fetchIdentity(auth.accessToken, net.fetch.bind(net));
+        if (id?.email) email = id.email;
+      } catch { /* ignore */ }
+    }
+    if (!email) {
+      throw new Error("读取到 RT 但未能识别归属邮箱，请在「RT / CPA」弹窗中手动导入。");
+    }
+    const s = getStore();
+    const { account, created } = s.ensureByEmail(email);
+    const defaultClient = rt.clientByLabel("antigravity");
+    const rec = {
+      email: account.email,
+      refreshToken: auth.refreshToken,
+      accessToken: auth.accessToken || "",
+      expiresAt: auth.expiresAtSec ? new Date(auth.expiresAtSec * 1000).toISOString() : "",
+      clientId: defaultClient?.clientId || "",
+      clientSecret: defaultClient?.clientSecret || "",
+      clientLabel: "antigravity",
+      scope: rt.DEFAULT_SCOPE,
+      savedAt: new Date().toISOString(),
+    };
+    getVault().put(account.id, rec);
+    syncAccountCheckMetadata(account.id, { authorization: "authorized" });
+    return { ok: true, created, accountId: account.id, email: account.email };
+  },
+  cdeck_export_backup: async (args) => {
+    const passphrase = String(args?.passphrase || "");
+    if (passphrase.length < backupCdeckMod.MIN_PASSPHRASE_LEN) {
+      throw new Error(`加密口令至少需要 ${backupCdeckMod.MIN_PASSPHRASE_LEN} 个字符。`);
+    }
+    const stamp = localDateIso().replace(/-/g, "");
+    const pick = await dialog.showSaveDialog(window || null, {
+      title: "导出跨机加密整库备份 (.cdeck)",
+      defaultPath: `ChromeDeck-Backup-${stamp}.cdeck`,
+      filters: [{ name: "ChromeDeck 加密备份 (*.cdeck)", extensions: ["cdeck"] }],
+    });
+    if (pick.canceled || !pick.filePath) return { canceled: true };
+    const snapshot = backupCdeckMod.collectWorkspaceSnapshot({
+      store: getStore(),
+      secretsVault: getSecretsVault(),
+      rtVault: getVault(),
+      proxyPool: getProxyPool(),
+      settingsStore: getSettingsStore(),
+      oauthClientStore,
+      appVersion: APP_VERSION,
+    });
+    const out = backupCdeckMod.writeEncryptedBackupFile(pick.filePath, snapshot, passphrase);
+    return { canceled: false, ...out, counts: snapshot.counts };
+  },
+  cdeck_import_backup: async (args) => {
+    const passphrase = String(args?.passphrase || "");
+    const mode = args?.mode === "replace" ? "replace" : "merge";
+    if (!passphrase) throw new Error("请输入备份文件的解密口令。");
+    const pick = await dialog.showOpenDialog(window || null, {
+      title: "选择要还原的 ChromeDeck 加密备份 (.cdeck)",
+      properties: ["openFile"],
+      filters: [{ name: "ChromeDeck 加密备份 (*.cdeck)", extensions: ["cdeck"] }],
+    });
+    if (pick.canceled || !pick.filePaths?.length) return { canceled: true };
+    const payload = backupCdeckMod.readEncryptedBackupFile(pick.filePaths[0], passphrase);
+    const stats = backupCdeckMod.restoreWorkspaceSnapshot(payload, {
+      store: getStore(),
+      secretsVault: getSecretsVault(),
+      rtVault: getVault(),
+      proxyPool: getProxyPool(),
+      settingsStore: getSettingsStore(),
+      oauthClientStore,
+      mode,
+    });
+    if (oauthClientStore) {
+      rt.setDefaultClientCredentials(oauthClientStore.get());
+    }
+    scheduleNextAutoQuota();
+    floating?.pushState();
+    return { canceled: false, filePath: pick.filePaths[0], exportedAt: payload.exportedAt || "", stats };
+  },
+  check_github_update: async (args) => {
+    const doFetch = async (url, options) => {
+      try {
+        return await net.fetch(url, options);
+      } catch (err) {
+        if (err?.name === "AbortError") throw err;
+        return fetch(url, options);
+      }
+    };
+    return updaterMod.checkLatestRelease({
+      currentVersion: APP_VERSION,
+      force: Boolean(args?.force),
+      fetchImpl: doFetch,
+    });
+  },
+  open_external_url: async (args) => {
+    const raw = String(args?.url || "").trim();
+    if (!/^https:\/\//i.test(raw)) throw new Error("仅允许打开 https:// 外部链接。");
+    await shell.openExternal(raw);
+    return { opened: true };
+  },
   batch_apply_accounts: handleBatchApplyAccounts,
   proxy_pool_list: async () => getProxyPool().list(),
   proxy_pool_import: async (args) => getProxyPool().importBatch(String(args?.text || "")),
@@ -4408,18 +4741,38 @@ const floatingHandlers = {
 };
 
 let window;
+let recreateMainWindow = null;
+
+/**
+ * 统一拉起主窗口（修复 Issue #1）：
+ * - 若主窗口已隐藏/最小化：恢复并置顶聚焦；
+ * - 若主窗口因未启用「关闭时最小化到托盘」或其他原因已被销毁：立即重新创建主窗口，绝不出现托盘僵尸态。
+ */
+function showOrCreateMainWindow() {
+  if (!window || window.isDestroyed()) {
+    if (typeof recreateMainWindow === "function") {
+      recreateMainWindow();
+    }
+  }
+  if (!window || window.isDestroyed()) return;
+  try { window.setSkipTaskbar(false); } catch { /* ignore */ }
+  if (window.isMinimized()) window.restore();
+  if (!window.isVisible()) window.show();
+  window.focus();
+}
+
 const oneInstance = app.requestSingleInstanceLock();
 if (!oneInstance) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (!window) return;
-    if (!window.isVisible()) window.show();
-    if (window.isMinimized()) window.restore();
-    window.focus();
+    showOrCreateMainWindow();
   });
   app.on("window-all-closed", () => {
-    if (!tray || isQuitting) app.quit();
+    const keepInTray = Boolean(
+      tray && !isQuitting && settingsStore && settingsStore.get().minimizeToTray,
+    );
+    if (!keepInTray) app.quit();
   });
   app.on("before-quit", () => {
     isQuitting = true;
@@ -4651,100 +5004,113 @@ if (!oneInstance) {
       }
     });
 
-    const savedSettings = getSettingsStore().get();
-    const savedBounds = savedSettings.windowBounds;
-    let initWidth = 1380;
-    let initHeight = 850;
-    let initX;
-    let initY;
-    if (savedBounds) {
-      initWidth = Math.max(920, savedBounds.width || 1380);
-      initHeight = Math.max(620, savedBounds.height || 850);
-      if (savedBounds.x != null && savedBounds.y != null) {
-        const visible = screen.getAllDisplays().some((d) => {
-          const wa = d.workArea;
-          return savedBounds.x >= wa.x - 120 && savedBounds.x <= wa.x + wa.width - 120
-            && savedBounds.y >= wa.y - 40 && savedBounds.y <= wa.y + wa.height - 60;
-        });
-        if (visible) {
-          initX = savedBounds.x;
-          initY = savedBounds.y;
+    function createMainWindow() {
+      if (window && !window.isDestroyed()) return window;
+      const savedSettings = getSettingsStore().get();
+      const savedBounds = savedSettings.windowBounds;
+      let initWidth = 1380;
+      let initHeight = 850;
+      let initX;
+      let initY;
+      if (savedBounds) {
+        initWidth = Math.max(920, savedBounds.width || 1380);
+        initHeight = Math.max(620, savedBounds.height || 850);
+        if (savedBounds.x != null && savedBounds.y != null) {
+          const visible = screen.getAllDisplays().some((d) => {
+            const wa = d.workArea;
+            return savedBounds.x >= wa.x - 120 && savedBounds.x <= wa.x + wa.width - 120
+              && savedBounds.y >= wa.y - 40 && savedBounds.y <= wa.y + wa.height - 60;
+          });
+          if (visible) {
+            initX = savedBounds.x;
+            initY = savedBounds.y;
+          }
         }
       }
-    }
 
-    const winOpts = {
-      title: "Chrome 账号工作台",
-      width: initWidth,
-      height: initHeight,
-      minWidth: 920,
-      minHeight: 620,
-      backgroundColor: "#f3f6f4",
-      autoHideMenuBar: true,
-      show: process.env.CHROME_ACCOUNT_WORKSPACE_TEST_HIDDEN !== "1",
-      icon,
-      webPreferences: {
-        preload: path.join(__dirname, "preload.cjs"),
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-      },
-    };
-    if (initX != null && initY != null) {
-      winOpts.x = initX;
-      winOpts.y = initY;
-    }
+      const winOpts = {
+        title: "Chrome 账号工作台",
+        width: initWidth,
+        height: initHeight,
+        minWidth: 920,
+        minHeight: 620,
+        backgroundColor: "#f3f6f4",
+        autoHideMenuBar: true,
+        show: process.env.CHROME_ACCOUNT_WORKSPACE_TEST_HIDDEN !== "1",
+        icon,
+        webPreferences: {
+          preload: path.join(__dirname, "preload.cjs"),
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      };
+      if (initX != null && initY != null) {
+        winOpts.x = initX;
+        winOpts.y = initY;
+      }
 
-    window = new BrowserWindow(winOpts);
-    if (savedBounds?.maximized && process.env.CHROME_ACCOUNT_WORKSPACE_TEST_HIDDEN !== "1") {
-      window.maximize();
-    }
-    let boundsSaveTimer = null;
-    const persistWindowBounds = () => {
-      if (!window || window.isDestroyed()) return;
-      if (boundsSaveTimer) clearTimeout(boundsSaveTimer);
-      boundsSaveTimer = setTimeout(() => {
+      window = new BrowserWindow(winOpts);
+      if (savedBounds?.maximized && process.env.CHROME_ACCOUNT_WORKSPACE_TEST_HIDDEN !== "1") {
+        window.maximize();
+      }
+      let boundsSaveTimer = null;
+      const persistWindowBounds = () => {
         if (!window || window.isDestroyed()) return;
-        try {
-          const maximized = window.isMaximized();
-          const b = maximized ? window.getNormalBounds() : window.getBounds();
-          getSettingsStore().save({
-            windowBounds: { x: b.x, y: b.y, width: b.width, height: b.height, maximized },
-          });
-        } catch { /* ignore */ }
-      }, 350);
-    };
-    window.on("resize", persistWindowBounds);
-    window.on("move", persistWindowBounds);
-    window.on("maximize", persistWindowBounds);
-    window.on("unmaximize", persistWindowBounds);
+        if (boundsSaveTimer) clearTimeout(boundsSaveTimer);
+        boundsSaveTimer = setTimeout(() => {
+          if (!window || window.isDestroyed()) return;
+          try {
+            const maximized = window.isMaximized();
+            const b = maximized ? window.getNormalBounds() : window.getBounds();
+            getSettingsStore().save({
+              windowBounds: { x: b.x, y: b.y, width: b.width, height: b.height, maximized },
+            });
+          } catch { /* ignore */ }
+        }, 350);
+      };
+      window.on("resize", persistWindowBounds);
+      window.on("move", persistWindowBounds);
+      window.on("maximize", persistWindowBounds);
+      window.on("unmaximize", persistWindowBounds);
 
-    window.on("close", (event) => {
-      if (isQuitting || process.env.CHROME_ACCOUNT_WORKSPACE_TEST_HIDDEN === "1") return;
-      if (getSettingsStore().get().minimizeToTray && tray) {
-        event.preventDefault();
-        window.hide();
-        if (!trayTipShown) {
-          trayTipShown = true;
-          handleNotifyDesktop({
-            title: "Chrome 账号工作台已在托盘后台运行",
-            body: "点击右下角托盘图标可随时恢复主窗口，右键可退出程序。",
-          });
+      window.on("close", (event) => {
+        if (isQuitting || process.env.CHROME_ACCOUNT_WORKSPACE_TEST_HIDDEN === "1") return;
+        if (getSettingsStore().get().minimizeToTray && tray) {
+          event.preventDefault();
+          window.hide();
+          if (!trayTipShown) {
+            trayTipShown = true;
+            handleNotifyDesktop({
+              title: "Chrome 账号工作台已在托盘后台运行",
+              body: "点击右下角托盘图标可随时恢复主窗口，右键可退出程序。",
+            });
+          }
         }
-      }
-    });
+      });
+
+      window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      window.webContents.on("will-navigate", (event) => event.preventDefault());
+      window.loadFile(documentPath);
+      window.on("closed", () => {
+        if (boundsSaveTimer) { clearTimeout(boundsSaveTimer); boundsSaveTimer = null; }
+        window = null;
+        if (floating) {
+          try { floating.close(); } catch { /* ignore */ }
+        }
+      });
+      return window;
+    }
+
+    recreateMainWindow = createMainWindow;
+    createMainWindow();
 
     if (process.env.CHROME_ACCOUNT_WORKSPACE_TEST_HIDDEN !== "1") {
       try {
         const trayImg = nativeImage.createFromPath(icon);
         tray = new Tray(trayImg.isEmpty() ? icon : trayImg.resize({ width: 16, height: 16 }));
         tray.setToolTip("Chrome 账号工作台");
-        const showMain = () => {
-          if (!window || window.isDestroyed()) return;
-          if (!window.isVisible()) window.show();
-          if (window.isMinimized()) window.restore();
-          window.focus();
-        };
+        const showMain = () => showOrCreateMainWindow();
         tray.on("click", showMain);
         tray.on("double-click", showMain);
         tray.setContextMenu(Menu.buildFromTemplate([
@@ -4770,17 +5136,7 @@ if (!oneInstance) {
       }
     }
 
-    window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    window.webContents.on("will-navigate", (event) => event.preventDefault());
-    window.loadFile(documentPath);
     // 启动 8 分钟自动刷新额度定时器（主进程驱动，窗口最小化也不降频）
     scheduleNextAutoQuota();
-    window.on("closed", () => {
-      if (boundsSaveTimer) { clearTimeout(boundsSaveTimer); boundsSaveTimer = null; }
-      window = null;
-      if (floating) {
-        try { floating.close(); } catch { /* ignore */ }
-      }
-    });
   });
 }

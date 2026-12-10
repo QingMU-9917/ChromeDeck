@@ -10,6 +10,7 @@
  * 3. 普通「打开 / 授权」不开启此插件，互不干扰。
  */
 
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const net = require("node:net");
 const os = require("node:os");
@@ -30,6 +31,7 @@ function readManifestIfValid(dirPath) {
       path: normalized,
       name: String(manifest.name || "google-qr-sms-helper"),
       version: String(manifest.version || ""),
+      description: String(manifest.description || ""),
       manifestVersion: Number(manifest.manifest_version) || 3,
     };
   } catch {
@@ -326,8 +328,141 @@ function createVerifyController({ browser }) {
   };
 }
 
+function findManifestRoot(dirPath) {
+  const direct = readManifestIfValid(dirPath);
+  if (direct) return direct;
+  if (!dirPath || !fs.existsSync(dirPath)) return null;
+  try {
+    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    for (const ent of entries) {
+      if (!ent.isDirectory() || ent.name.startsWith(".") || ent.name === "__MACOSX") continue;
+      const nested = readManifestIfValid(path.join(dirPath, ent.name));
+      if (nested) return nested;
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+function listInstalledExtensions(dataDirectory, customDir = "") {
+  const active = resolveQrSmsHelperDir({ dataDirectory, overrideDir: customDir });
+  const extRoot = dataDirectory ? path.join(dataDirectory, "extensions") : "";
+  const items = [];
+  const seen = new Set();
+
+  if (extRoot && fs.existsSync(extRoot)) {
+    try {
+      for (const ent of fs.readdirSync(extRoot, { withFileTypes: true })) {
+        if (!ent.isDirectory()) continue;
+        const full = path.join(extRoot, ent.name);
+        const info = readManifestIfValid(full);
+        if (!info) continue;
+        const key = path.normalize(info.path).toLowerCase();
+        seen.add(key);
+        items.push({
+          ...info,
+          folderName: ent.name,
+          managed: true,
+          active: Boolean(active && path.normalize(active.path).toLowerCase() === key),
+        });
+      }
+    } catch { /* ignore */ }
+  }
+
+  if (active) {
+    const key = path.normalize(active.path).toLowerCase();
+    if (!seen.has(key)) {
+      items.unshift({
+        ...active,
+        folderName: path.basename(active.path),
+        managed: false,
+        active: true,
+      });
+    }
+  }
+
+  return { active, items, extensionsRoot: extRoot };
+}
+
+function sanitizeExtFolderName(name) {
+  const clean = String(name || "custom-ext")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return clean || "custom-ext";
+}
+
+function installExtensionFromDirectory(sourceDir, dataDirectory) {
+  if (!dataDirectory) throw new Error("缺少工作台数据目录。");
+  const info = findManifestRoot(sourceDir);
+  if (!info) {
+    throw new Error("所选目录中未找到有效的 Chrome 扩展 manifest.json。");
+  }
+  const extRoot = path.join(dataDirectory, "extensions");
+  fs.mkdirSync(extRoot, { recursive: true });
+  const folderName = sanitizeExtFolderName(path.basename(info.path) || info.name);
+  const targetDir = path.join(extRoot, folderName);
+  const srcResolved = path.resolve(info.path);
+  const dstResolved = path.resolve(targetDir);
+  if (srcResolved.toLowerCase() !== dstResolved.toLowerCase()) {
+    fs.rmSync(dstResolved, { recursive: true, force: true });
+    fs.cpSync(srcResolved, dstResolved, {
+      recursive: true,
+      filter: (src) => path.basename(src) !== ".git" && path.basename(src) !== "HANDOFF.md",
+    });
+  }
+  return readManifestIfValid(dstResolved);
+}
+
+function installExtensionFromZip(zipFilePath, dataDirectory) {
+  if (!zipFilePath || !fs.existsSync(zipFilePath)) {
+    throw new Error("扩展压缩包不存在。");
+  }
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cdeck-ext-zip-"));
+  try {
+    if (process.platform === "win32") {
+      execFileSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force",
+          zipFilePath,
+          tmpDir,
+        ],
+        { windowsHide: true, timeout: 30000 },
+      );
+    } else {
+      execFileSync("unzip", ["-o", zipFilePath, "-d", tmpDir], { timeout: 30000 });
+    }
+    return installExtensionFromDirectory(tmpDir, dataDirectory);
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+function removeInstalledExtension(extPath, dataDirectory) {
+  if (!extPath || !dataDirectory) throw new Error("参数不完整。");
+  const base = path.resolve(path.join(dataDirectory, "extensions"));
+  const target = path.resolve(String(extPath));
+  if (!target.toLowerCase().startsWith((base + path.sep).toLowerCase())) {
+    throw new Error("仅允许删除工作台托管目录（data/extensions/）下的扩展。");
+  }
+  if (fs.existsSync(target)) {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+  return { removed: true, path: target };
+}
+
 module.exports = {
   ANTIGRAVITY_VERIFY_URL,
   resolveQrSmsHelperDir,
+  readManifestIfValid,
+  findManifestRoot,
+  listInstalledExtensions,
+  installExtensionFromDirectory,
+  installExtensionFromZip,
+  removeInstalledExtension,
   createVerifyController,
 };

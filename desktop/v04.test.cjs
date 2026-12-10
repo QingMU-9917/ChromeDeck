@@ -1724,7 +1724,7 @@ test("settings: 8 套主题配色与自定义主色调校验及持久化", () =>
   const d = tempDir();
   try {
     const cfgStore = settingsMod.createSettingsStore(d);
-    assert.equal(cfgStore.get().theme, "jade");
+    assert.equal(cfgStore.get().theme, "cobalt");
     assert.equal(cfgStore.get().customAccent, "");
 
     const validThemes = ["jade", "cobalt", "amber", "iris", "rose", "obsidian", "aurora", "nordic"];
@@ -1735,7 +1735,7 @@ test("settings: 8 套主题配色与自定义主色调校验及持久化", () =>
     }
 
     const sanitized = cfgStore.save({ theme: "invalid_theme", customAccent: "red" });
-    assert.equal(sanitized.theme, "jade");
+    assert.equal(sanitized.theme, "cobalt");
     assert.equal(sanitized.customAccent, "");
 
     const finalSaved = cfgStore.save({ theme: "obsidian", customAccent: "#10b981" });
@@ -1805,7 +1805,7 @@ test("ux-p0-p2: 回收站 DPAPI 加密快照/按批还原/清空，与窗口尺�
     });
     assert.equal(saved.minimizeToTray, true);
     assert.deepEqual(saved.windowBounds, { x: 120, y: 80, width: 1440, height: 900, maximized: false });
-    assert.deepEqual(saved.floatingPrefs, { x: 960, y: 30, opacity: 0.88, alwaysOnTop: true, runningOnly: true });
+    assert.deepEqual(saved.floatingPrefs, { x: 960, y: 30, opacity: 0.88, alwaysOnTop: true, runningOnly: true, compact: false });
 
     // 异常超小尺寸应自动置 null
     const bad = cfgStore.save({ windowBounds: { width: 100, height: 100 } });
@@ -2623,6 +2623,376 @@ test("v0.10.2 store: 一验/二验/三验状态机、完整额度历史自动回
   } finally {
     fs.rmSync(dir1, { recursive: true, force: true });
     fs.rmSync(dir2, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------- v0.11.0 全部 4 个 Wave 专项测试
+
+test("v0.11.0 wave1: 小浮窗 Win32 折叠序列、默认钴蓝主题与新设置项、OAuth JSON 解析与连通测试、外部扩展挂载", async () => {
+  const floatingMod = require("./floating.cjs");
+  const verifyMod = require("./verify.cjs");
+
+  // 1) Win32 折叠序列：必须先 setResizable(true) -> setMinimumSize -> setBounds -> setResizable(false)
+  const ops = [];
+  const fakeWin = {
+    isDestroyed: () => false,
+    setResizable: (v) => ops.push(["resizable", v]),
+    setMinimumSize: (w, h) => ops.push(["min", w, h]),
+    getBounds: () => ({ x: 900, y: 40, width: 448, height: 556 }),
+    setBounds: (b, anim) => ops.push(["bounds", b.x, b.y, b.width, b.height, anim]),
+  };
+  assert.equal(floatingMod.resizeFloatingWindow(fakeWin, floatingMod.FLOAT_H_COMPACT), true);
+  assert.deepEqual(ops, [
+    ["resizable", true],
+    ["min", 448, 46],
+    ["bounds", 900, 40, 448, 46, false],
+    ["resizable", false],
+  ]);
+
+  // 2) 新默认设置与持久化（cobalt / uiLanguage / minimalMode / compact）
+  const d = tempDir();
+  try {
+    const cfgStore = settingsMod.createSettingsStore(d);
+    const def = cfgStore.get();
+    assert.equal(def.theme, "cobalt");
+    assert.equal(def.uiLanguage, "zh-CN");
+    assert.equal(def.minimalMode, false);
+    assert.equal(def.checkUpdatesEnabled, true);
+    const saved = cfgStore.save({
+      uiLanguage: "en-US",
+      minimalMode: true,
+      antigravityExePath: "C:\\Apps\\Antigravity.exe",
+      floatingPrefs: { x: 100, y: 200, opacity: 0.9, alwaysOnTop: true, runningOnly: false, compact: true },
+    });
+    assert.equal(saved.uiLanguage, "en-US");
+    assert.equal(saved.minimalMode, true);
+    assert.equal(saved.floatingPrefs.compact, true);
+
+    // 3) OAuth JSON 解析（Google installed/web/扁平/.env）+ 连通探针
+    const pInstalled = rt.parseOAuthClientJson(JSON.stringify({
+      installed: { client_id: "123456-abc.apps.googleusercontent.com", client_secret: "GOCSPX-TestSecretValue999" },
+    }));
+    assert.equal(pInstalled.clientId, "123456-abc.apps.googleusercontent.com");
+    assert.equal(pInstalled.clientSecret, "GOCSPX-TestSecretValue999");
+    assert.equal(pInstalled.sourceType, "google_installed");
+
+    const pEnv = rt.parseOAuthClientJson("CAW_OAUTH_CLIENT_ID=999999-xyz.apps.googleusercontent.com\nCAW_OAUTH_CLIENT_SECRET=GOCSPX-EnvSecret12345");
+    assert.equal(pEnv.clientId, "999999-xyz.apps.googleusercontent.com");
+    assert.equal(pEnv.clientSecret, "GOCSPX-EnvSecret12345");
+
+    const probeOk = await rt.testOAuthClientCredentials(
+      { clientId: "123456-abc.apps.googleusercontent.com", clientSecret: "GOCSPX-Valid" },
+      async () => ({ status: 400, text: async () => JSON.stringify({ error: "invalid_grant", error_description: "Bad Request" }) }),
+    );
+    assert.equal(probeOk.ok, true);
+    assert.equal(probeOk.code, "valid");
+
+    const probeBad = await rt.testOAuthClientCredentials(
+      { clientId: "123456-abc.apps.googleusercontent.com", clientSecret: "GOCSPX-Wrong" },
+      async () => ({ status: 401, text: async () => JSON.stringify({ error: "invalid_client", error_description: "Unauthorized" }) }),
+    );
+    assert.equal(probeBad.ok, false);
+    assert.equal(probeBad.code, "invalid_client");
+
+    // 4) 外部扩展挂载器：目录挂载、列举、安全越界拦截与删除
+    const extSrc = path.join(d, "src-ext");
+    fs.mkdirSync(extSrc, { recursive: true });
+    fs.writeFileSync(path.join(extSrc, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "Demo Helper", version: "1.4.0" }));
+    fs.writeFileSync(path.join(extSrc, "content.js"), "console.log('ok');");
+
+    const installed = verifyMod.installExtensionFromDirectory(extSrc, d);
+    assert.equal(installed.name, "Demo Helper");
+    assert.equal(installed.version, "1.4.0");
+    const listed = verifyMod.listInstalledExtensions(d, installed.path);
+    assert.equal(listed.active.name, "Demo Helper");
+    assert.equal(listed.items.some((x) => x.managed && x.active), true);
+    assert.throws(() => verifyMod.removeInstalledExtension(extSrc, d), /仅允许删除工作台托管目录/);
+    verifyMod.removeInstalledExtension(installed.path, d);
+    assert.equal(fs.existsSync(installed.path), false);
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("v0.11.0 wave2: default-chrome 首次原子备份、缓存剔除热切、不覆盖原备份、改动回写与无损还原", () => {
+  const dcMod = require("./default-chrome.cjs");
+  const root = tempDir();
+  try {
+    const dataDir = path.join(root, "data");
+    const userData = path.join(root, "Chrome", "User Data");
+    const accADir = path.join(dataDir, "profiles", "acc-a");
+    const accBDir = path.join(dataDir, "profiles", "acc-b");
+
+    // 构造原系统默认 Chrome 数据（含 app_bound_encrypted_key）
+    fs.mkdirSync(path.join(userData, "Default", "Network"), { recursive: true });
+    fs.writeFileSync(path.join(userData, "Local State"), JSON.stringify({ os_crypt: { app_bound_encrypted_key: "ORIGIN_APP_BOUND" } }));
+    fs.writeFileSync(path.join(userData, "Default", "Network", "Cookies"), "ORIGIN_COOKIES");
+
+    // 构造账号 A（含大缓存 Cache/GPUCache 应被过滤）
+    fs.mkdirSync(path.join(accADir, "Default", "Network"), { recursive: true });
+    fs.mkdirSync(path.join(accADir, "Default", "Cache"), { recursive: true });
+    fs.mkdirSync(path.join(accADir, "Default", "GPUCache"), { recursive: true });
+    fs.writeFileSync(path.join(accADir, "Local State"), JSON.stringify({ os_crypt: { encrypted_key: "KEY_A" } }));
+    fs.writeFileSync(path.join(accADir, "Default", "Network", "Cookies"), "COOKIES_A");
+    fs.writeFileSync(path.join(accADir, "Default", "Cache", "junk.bin"), "HUGE_CACHE");
+    fs.writeFileSync(path.join(accADir, "Default", "GPUCache", "shader.bin"), "GPU_JUNK");
+
+    // 构造账号 B
+    fs.mkdirSync(path.join(accBDir, "Default", "Network"), { recursive: true });
+    fs.writeFileSync(path.join(accBDir, "Local State"), JSON.stringify({ os_crypt: { encrypted_key: "KEY_B" } }));
+    fs.writeFileSync(path.join(accBDir, "Default", "Network", "Cookies"), "COOKIES_B");
+
+    let running = [12345];
+    const killed = [];
+    const mgr = dcMod.createDefaultChromeManager({
+      dataDirectory: dataDir,
+      userDataDir: userData,
+      listRunningPids: () => running,
+      killPids: (pids) => { killed.push(...pids); running = []; },
+    });
+
+    // 运行中且未传 forceClose 时必须阻断
+    assert.throws(
+      () => mgr.activateAccount({ account: { id: "acc-a", email: "a@example.com" }, sourceProfileDir: accADir, forceClose: false }),
+      /正在运行/,
+    );
+
+    // 首次切换至账号 A（forceClose=true）
+    const rA = mgr.activateAccount({ account: { id: "acc-a", email: "a@example.com" }, sourceProfileDir: accADir, forceClose: true });
+    assert.equal(rA.ok, true);
+    assert.equal(rA.createdOriginBackup, true);
+    assert.deepEqual(killed, [12345]);
+    assert.equal(fs.readFileSync(path.join(userData, "Default", "Network", "Cookies"), "utf8"), "COOKIES_A");
+    assert.ok(fs.readFileSync(path.join(userData, "Local State"), "utf8").includes("KEY_A"));
+    // 缓存目录必须被过滤
+    assert.equal(fs.existsSync(path.join(userData, "Default", "Cache")), false);
+    assert.equal(fs.existsSync(path.join(userData, "Default", "GPUCache")), false);
+    // 原始备份目录完好存在
+    const originDir = dcMod.originBackupDirFor(userData);
+    assert.ok(fs.readFileSync(path.join(originDir, "Local State"), "utf8").includes("ORIGIN_APP_BOUND"));
+
+    // 模拟用户在默认 Chrome 中为账号 A 新登了站点，更新 Cookies
+    fs.writeFileSync(path.join(userData, "Default", "Network", "Cookies"), "COOKIES_A_UPDATED");
+
+    // 切换到账号 B 并回写账号 A 改动，绝不覆盖原始备份
+    const rB = mgr.activateAccount({
+      account: { id: "acc-b", email: "b@example.com" },
+      sourceProfileDir: accBDir,
+      writeBackPrevious: true,
+      forceClose: true,
+    });
+    assert.equal(rB.createdOriginBackup, false);
+    assert.equal(rB.wroteBackPrevious, true);
+    assert.equal(fs.readFileSync(path.join(accADir, "Default", "Network", "Cookies"), "utf8"), "COOKIES_A_UPDATED");
+    assert.equal(fs.readFileSync(path.join(userData, "Default", "Network", "Cookies"), "utf8"), "COOKIES_B");
+    assert.ok(fs.readFileSync(path.join(originDir, "Local State"), "utf8").includes("ORIGIN_APP_BOUND"));
+
+    // 100% 无损恢复原始默认 Chrome 数据
+    const restored = mgr.restoreOriginal({ writeBackCurrent: false, forceClose: true });
+    assert.equal(restored.ok, true);
+    assert.equal(restored.status.active, false);
+    assert.equal(restored.status.hasOriginBackup, false);
+    assert.equal(fs.readFileSync(path.join(userData, "Default", "Network", "Cookies"), "utf8"), "ORIGIN_COOKIES");
+    assert.ok(fs.readFileSync(path.join(userData, "Local State"), "utf8").includes("ORIGIN_APP_BOUND"));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("v0.11.0 wave3: antigravity-switch 纯 Node Protobuf 编解码、state.vscdb 滚动备份注入、反向读 RT 与多开启动", () => {
+  const agMod = require("./antigravity-switch.cjs");
+  const root = tempDir();
+  try {
+    // 1) Protobuf 编码与解码往返
+    const expSec = 1797000123;
+    const encoded = agMod.encodeUnifiedOAuthTopic({
+      accessToken: "ya29.a0FakeAccessToken_1234567890",
+      tokenType: "Bearer",
+      refreshToken: "1//0fFakeRefreshToken_9876543210",
+      expiresAtSec: expSec,
+    });
+    const decoded = agMod.decodeUnifiedOAuthTopic(encoded);
+    assert.equal(decoded.accessToken, "ya29.a0FakeAccessToken_1234567890");
+    assert.equal(decoded.tokenType, "Bearer");
+    assert.equal(decoded.refreshToken, "1//0fFakeRefreshToken_9876543210");
+    assert.equal(decoded.expiresAtSec, expSec);
+
+    // 2) 写入 state.vscdb + 反向读取 + 滚动备份最多保留 3 份
+    const dataDir = path.join(root, "data");
+    const vscdb = path.join(root, "Antigravity", "User", "globalStorage", "state.vscdb");
+    const fakeExe = path.join(root, "Antigravity", "Antigravity.exe");
+    fs.mkdirSync(path.dirname(fakeExe), { recursive: true });
+    fs.writeFileSync(fakeExe, "MZ");
+
+    for (let i = 1; i <= 5; i++) {
+      agMod.writeOAuthToVscdb(vscdb, {
+        email: `user${i}@example.com`,
+        name: `User ${i}`,
+        accessToken: `ya29.token_${i}`,
+        refreshToken: `1//0f_refresh_${i}`,
+        expiresAtSec: expSec + i,
+      });
+    }
+    const readBack = agMod.readAuthFromVscdb(vscdb);
+    assert.equal(readBack.email, "user5@example.com");
+    assert.equal(readBack.refreshToken, "1//0f_refresh_5");
+    assert.equal(readBack.accessToken, "ya29.token_5");
+    const bakFiles = fs.readdirSync(path.dirname(vscdb)).filter((f) => f.includes(".cdeck-bak-"));
+    assert.ok(bakFiles.length <= 3 && bakFiles.length >= 1, `滚动备份数应在 1..3，实际 ${bakFiles.length}`);
+
+    // 3) Switcher 自动检测 1.x、vscdb_inject 与 multi_instance 启动参数
+    const launches = [];
+    const switcher = agMod.createAntigravitySwitcher({
+      dataDirectory: dataDir,
+      getCustomExePath: () => fakeExe,
+      vscdbPathOverride: vscdb,
+      listPids: () => [],
+      killApp: () => {},
+      launchExe: (exe, args) => { launches.push({ exe, args }); return { pid: 9001 }; },
+    });
+    const env = switcher.detectEnvironment();
+    assert.equal(env.mode, "vscdb_1x");
+    assert.equal(env.activeEmail, "user5@example.com");
+
+    const sw1 = switcher.switchAndLaunch({
+      account: { id: "uuid-1", email: "target@example.com", name: "Target" },
+      accessToken: "ya29.target_at",
+      refreshToken: "1//0f_target_rt",
+      expiresAtSec: expSec,
+      strategy: "auto",
+    });
+    assert.equal(sw1.strategy, "vscdb_inject");
+    assert.equal(agMod.readAuthFromVscdb(vscdb).email, "target@example.com");
+    assert.equal(launches.length, 1);
+
+    const swMulti = switcher.switchAndLaunch({
+      account: { id: "uuid-2", email: "multi@example.com" },
+      accessToken: "ya29.multi_at",
+      refreshToken: "1//0f_multi_rt",
+      expiresAtSec: expSec,
+      strategy: "multi_instance",
+    });
+    assert.equal(swMulti.strategy, "multi_instance");
+    assert.ok(launches[1].args[0].startsWith("--user-data-dir="));
+    const instVscdb = path.join(swMulti.instanceDir, "User", "globalStorage", "state.vscdb");
+    assert.equal(agMod.readAuthFromVscdb(instVscdb).refreshToken, "1//0f_multi_rt");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("v0.11.0 wave4: .cdeck AES-256-GCM 跨机加密备份往返/错口令/防篡改、GitHub 更新比较与 i18n 双语翻译", async () => {
+  const backupMod = require("./backup-cdeck.cjs");
+  const updaterMod = require("./updater.cjs");
+  const secretsMod = require("./secrets.cjs");
+  const i18n = require("../src/renderer/i18n.js");
+
+  const d1 = tempDir();
+  const d2 = tempDir();
+  const mockCipher = {
+    available: true,
+    encrypt: (t) => Buffer.from("ENC:" + t, "utf8").toString("base64"),
+    decrypt: (v) => {
+      const s = Buffer.from(v, "base64").toString("utf8");
+      if (!s.startsWith("ENC:")) throw new Error("bad cipher");
+      return s.slice(4);
+    },
+  };
+  let s1 = null;
+  let s2 = null;
+  try {
+    // 1) 在源机器 d1 写入完整账号 + 额度 + 密码/2FA + RT + 代理池 + 设置
+    s1 = storeMod.createStore(d1);
+    const sec1 = secretsMod.createSecretsVault({ directory: d1, cipher: mockCipher });
+    const rt1 = rt.createVault({ directory: d1, cipher: mockCipher });
+    const pool1 = proxyPoolMod.createProxyPool({ directory: d1, cipher: mockCipher });
+    const cfg1 = settingsMod.createSettingsStore(d1);
+    const oa1 = rt.createOAuthClientStore({ directory: d1, cipher: mockCipher });
+
+    const pEntry = pool1.upsertOne({ name: "US-1", proxyUrl: "http://u:p@198.51.100.1:50100" });
+    const acc = s1.save({
+      email: "migrate@example.com",
+      name: "迁移测试号",
+      antigravityState: "available",
+      consoleVerified: "verified",
+      verifyPassCount: 2,
+      networkMode: "proxy",
+      proxyId: pEntry.id,
+    });
+    s1.saveUsage(acc.id, { kind: "quota", observedAt: "2026-12-10T10:00:00Z", group: "Claude and GPT models", fivePercent: "85", weekPercent: "95" });
+    sec1.put(acc.id, { password: "SuperPassword!9", totpSecret: "JBSWY3DPEHPK3PXP" });
+    rt1.put(acc.id, { email: acc.email, refreshToken: "1//0fMigrateRT_123456", clientLabel: "antigravity" });
+    cfg1.save({ theme: "obsidian", uiLanguage: "en-US", minimalMode: true });
+    oa1.save({ clientId: "123-mig.apps.googleusercontent.com", clientSecret: "GOCSPX-MigSecret123" });
+
+    const snap = backupMod.collectWorkspaceSnapshot({
+      store: s1, secretsVault: sec1, rtVault: rt1, proxyPool: pool1, settingsStore: cfg1, oauthClientStore: oa1, appVersion: "0.11.0",
+    });
+    const encryptedText = backupMod.encryptBackupPayload(snap, "StrongPass#2026");
+    assert.ok(!encryptedText.includes("SuperPassword!9"));
+    assert.ok(!encryptedText.includes("1//0fMigrateRT_123456"));
+
+    // 错口令与密文篡改必须拒绝
+    assert.throws(() => backupMod.decryptBackupEnvelope(encryptedText, "WrongPass#2026"), /口令错误|篡改/);
+    const tampered = JSON.parse(encryptedText);
+    tampered.ciphertext = Buffer.from("tampered-bytes").toString("base64");
+    assert.throws(() => backupMod.decryptBackupEnvelope(JSON.stringify(tampered), "StrongPass#2026"), /口令错误|篡改/);
+
+    // 在全新目标机器 d2 还原并验证全部数据无损恢复
+    const decrypted = backupMod.decryptBackupEnvelope(encryptedText, "StrongPass#2026");
+    s2 = storeMod.createStore(d2);
+    const sec2 = secretsMod.createSecretsVault({ directory: d2, cipher: mockCipher });
+    const rt2 = rt.createVault({ directory: d2, cipher: mockCipher });
+    const pool2 = proxyPoolMod.createProxyPool({ directory: d2, cipher: mockCipher });
+    const cfg2 = settingsMod.createSettingsStore(d2);
+    const oa2 = rt.createOAuthClientStore({ directory: d2, cipher: mockCipher });
+
+    const rStats = backupMod.restoreWorkspaceSnapshot(decrypted, {
+      store: s2, secretsVault: sec2, rtVault: rt2, proxyPool: pool2, settingsStore: cfg2, oauthClientStore: oa2, mode: "merge",
+    });
+    assert.equal(rStats.accountsCreated, 1);
+    assert.equal(rStats.secretsRestored, 1);
+    assert.equal(rStats.rtRestored, 1);
+    assert.equal(rStats.proxiesRestored, 1);
+    const restoredAcc = s2.getByEmail("migrate@example.com");
+    assert.equal(restoredAcc.verifyPassCount, 2);
+    assert.equal(sec2.get(restoredAcc.id).password, "SuperPassword!9");
+    assert.equal(rt2.get(restoredAcc.id).refreshToken, "1//0fMigrateRT_123456");
+    assert.equal(cfg2.get().theme, "obsidian");
+    assert.equal(cfg2.get().uiLanguage, "en-US");
+    assert.equal(cfg2.get().minimalMode, true);
+    assert.equal(oa2.get().clientId, "123-mig.apps.googleusercontent.com");
+
+    s1.close();
+    s2.close();
+
+    // 2) GitHub Release Semver 比较与更新检查
+    assert.equal(updaterMod.compareSemver("0.12.0", "0.11.0"), 1);
+    assert.equal(updaterMod.compareSemver("0.11.0", "0.11.0"), 0);
+    assert.equal(updaterMod.compareSemver("0.10.2", "0.11.0"), -1);
+    const up = await updaterMod.checkLatestRelease({
+      currentVersion: "0.11.0",
+      force: true,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ tag_name: "v0.12.0", name: "ChromeDeck v0.12.0", html_url: "https://github.com/QingMU-9917/ChromeDeck/releases/tag/v0.12.0", body: "New features" }),
+      }),
+    });
+    assert.equal(up.hasUpdate, true);
+    assert.equal(up.latestVersion, "0.12.0");
+
+    // 3) i18n 双语翻译验证（精确词条 + 动态正则）
+    assert.equal(i18n.translateText("全部账号", "en-US"), "All Accounts");
+    assert.equal(i18n.translateText("旧记录", "en-US"), "Stale");
+    assert.equal(i18n.translateText("待二验", "en-US"), "2nd Verify");
+    assert.equal(i18n.translateText("137 个账号 · 2 窗口活跃", "en-US"), "137 accounts · 2 active");
+    assert.equal(i18n.translateText("全部账号", "zh-CN"), "全部账号");
+  } finally {
+    try { if (s1) s1.close(); } catch { /* ignore */ }
+    try { if (s2) s2.close(); } catch { /* ignore */ }
+    try { fs.rmSync(d1, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 }); } catch { /* ignore */ }
+    try { fs.rmSync(d2, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 }); } catch { /* ignore */ }
   }
 });
 

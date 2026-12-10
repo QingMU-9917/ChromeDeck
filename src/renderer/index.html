@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
   <title>Chrome 账号工作台</title>
   <link rel="stylesheet" href="styles.css">
+  <script defer src="i18n.js"></script>
   <script defer src="usage.js"></script>
   <script defer src="rt.js"></script>
   <script defer src="renderer.js"></script>
@@ -15,7 +16,7 @@
     <aside class="sidebar" aria-label="浏览账号">
       <div class="brand">
         <img class="brand-logo-img" src="assets/logo.png" alt="" aria-hidden="true">
-        <span><strong>账号工作台 <span class="ver-pill">v0.10.2</span></strong><small>Chrome · 本地隔离工作区</small></span>
+        <span><strong>账号工作台 <span class="ver-pill">v0.11.0</span></strong><small>Chrome · 本地隔离工作区</small></span>
       </div>
       <div class="mode-switch" role="tablist" aria-label="分类方式切换">
         <button type="button" class="mode-switch-btn is-active" data-cls-mode="sidebar" role="tab" aria-selected="true" title="左侧边栏直接点选分类">左侧分类</button>
@@ -29,11 +30,11 @@
               <span class="nav-label"><span class="nav-dot dot-all" aria-hidden="true"></span><span>全部账号</span></span>
               <span id="all-count" class="nav-count">—</span>
             </button>
-            <button type="button" class="nav-item sidebar-mode-only" data-view="verified" title="已通过反重力验证、实测可用的账号">
+            <button type="button" class="nav-item sidebar-mode-only" data-view="verified" data-ag-only="1" title="已通过反重力验证、实测可用的账号">
               <span class="nav-label"><span class="nav-dot dot-verified" aria-hidden="true"></span><span>已验证账号</span></span>
               <span id="verified-count" class="nav-count">0</span>
             </button>
-            <button type="button" class="nav-item sidebar-mode-only" data-view="rt_ready" title="已保存有效 Google OAuth RT 的账号">
+            <button type="button" class="nav-item sidebar-mode-only" data-view="rt_ready" data-ag-only="1" title="已保存有效 Google OAuth RT 的账号">
               <span class="nav-label"><span class="nav-dot dot-rt" aria-hidden="true"></span><span>RT 已授权</span></span>
               <span id="rt-ready-count" class="nav-count">—</span>
             </button>
@@ -41,13 +42,13 @@
               <span class="nav-label"><span class="nav-dot dot-running" aria-hidden="true"></span><span>已打开</span></span>
               <span id="running-count" class="nav-count">—</span>
             </button>
-            <button type="button" class="nav-item nav-item-danger" data-view="banned" title="已被封禁或停用反重力服务的账号">
+            <button type="button" class="nav-item nav-item-danger" data-view="banned" data-ag-only="1" title="已被封禁或停用反重力服务的账号">
               <span class="nav-label"><span class="nav-dot dot-banned" aria-hidden="true"></span><span>已封号</span></span>
               <span id="banned-count" class="nav-count">0</span>
             </button>
           </div>
 
-          <div class="nav-group sidebar-mode-only">
+          <div class="nav-group sidebar-mode-only" data-ag-only="1">
             <div class="nav-group-title">验证方式</div>
             <button type="button" class="nav-item" data-view="unverified_sms" title="待验证且未标记人脸/无法降级，可走接码或降级验证">
               <span class="nav-label"><span class="nav-dot dot-sms" aria-hidden="true"></span><span>未验证接码</span></span>
@@ -118,11 +119,14 @@
         <div class="theme-strip" aria-label="一键切换主题色">
           <div class="theme-strip-head">
             <span>主题配色</span>
-            <strong id="active-theme-label">青瓷翠玉</strong>
+            <div class="theme-strip-right">
+              <strong id="active-theme-label">钴蓝工坊</strong>
+              <button type="button" class="lang-toggle-pill" id="quick-lang-toggle" title="切换界面语言 / Switch Language (中文 / EN)">中/EN</button>
+            </div>
           </div>
           <div class="swatch-row" id="theme-swatch-row">
-            <button type="button" class="theme-swatch-btn swatch-jade is-active" data-theme-id="jade" title="青瓷翠玉（默认浅色）" aria-label="青瓷翠玉"></button>
-            <button type="button" class="theme-swatch-btn swatch-cobalt" data-theme-id="cobalt" title="钴蓝工坊（专业冷白）" aria-label="钴蓝工坊"></button>
+            <button type="button" class="theme-swatch-btn swatch-jade" data-theme-id="jade" title="青瓷翠玉（清爽浅色）" aria-label="青瓷翠玉"></button>
+            <button type="button" class="theme-swatch-btn swatch-cobalt is-active" data-theme-id="cobalt" title="钴蓝工坊（默认专业冷白）" aria-label="钴蓝工坊"></button>
             <button type="button" class="theme-swatch-btn swatch-amber" data-theme-id="amber" title="琥珀暖纸（暖调护眼）" aria-label="琥珀暖纸"></button>
             <button type="button" class="theme-swatch-btn swatch-iris" data-theme-id="iris" title="鸢尾紫霞（轻奢撞色）" aria-label="鸢尾紫霞"></button>
             <button type="button" class="theme-swatch-btn swatch-rose" data-theme-id="rose" title="绯樱珊瑚（明快活力）" aria-label="绯樱珊瑚"></button>
@@ -132,7 +136,7 @@
           </div>
         </div>
         <div class="util-grid">
-          <button type="button" id="fivesim-button" class="storage-button" title="5sim 接码助手">
+          <button type="button" id="fivesim-button" class="storage-button" data-ag-only="1" title="5sim 接码助手">
             <span class="ut-l">
               <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
               <span>5sim</span>
@@ -173,7 +177,7 @@
           </span>
         </div>
         <div class="actions">
-          <button type="button" class="button danger-outline" id="clean-banned-button" hidden>清理封号 (0)</button>
+          <button type="button" class="button danger-outline" id="clean-banned-button" data-ag-only="1" hidden>清理封号 (0)</button>
           <div class="dropdown-wrap" data-dropdown="batch-tools">
             <button type="button" class="button dropdown-trigger" id="batch-tools-menu-btn" aria-haspopup="menu" aria-expanded="false">
               <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
@@ -181,7 +185,7 @@
               <span class="caret" aria-hidden="true">▾</span>
             </button>
             <div class="dropdown-menu" id="batch-tools-menu" role="menu" hidden>
-              <button type="button" class="dropdown-item" id="batch-auto-oauth-button" role="menuitem">
+              <button type="button" class="dropdown-item" id="batch-auto-oauth-button" data-ag-only="1" role="menuitem">
                 <span class="di-title">后台自动授权</span>
                 <span class="di-sub">屏外自动登录 + 2FA + 换取 RT</span>
               </button>
@@ -189,7 +193,7 @@
                 <span class="di-title">后台自动登录浏览器（自带 RT 号）</span>
                 <span class="di-sub">屏外自动登录 Google 留存浏览器登录态，不改动已有 RT</span>
               </button>
-              <button type="button" class="dropdown-item" id="batch-rt-button" role="menuitem">
+              <button type="button" class="dropdown-item" id="batch-rt-button" data-ag-only="1" role="menuitem">
                 <span class="di-title">批量测 RT / 额度</span>
                 <span class="di-sub">检测验证状态、会员等级与实时额度</span>
               </button>
@@ -201,12 +205,12 @@
                 <span class="di-title">批量自动关闭付款资料</span>
                 <span class="di-sub">自动过 2FA/密码重验并批量关闭 Google 付款资料</span>
               </button>
-              <div class="dropdown-sep" role="separator"></div>
-              <button type="button" class="dropdown-item" id="probe-verify-method-btn" role="menuitem">
+              <div class="dropdown-sep" data-ag-only="1" role="separator"></div>
+              <button type="button" class="dropdown-item" id="probe-verify-method-btn" data-ag-only="1" role="menuitem">
                 <span class="di-title">探测验证方式并分类</span>
                 <span class="di-sub">极速直连识别接码 / 人脸 / 仅扫码</span>
               </button>
-              <button type="button" class="dropdown-item" id="scan-blockers-btn" role="menuitem">
+              <button type="button" class="dropdown-item" id="scan-blockers-btn" data-ag-only="1" role="menuitem">
                 <span class="di-title">离线扫描卡点</span>
                 <span class="di-sub">零网络扫描本地历史标记卡点</span>
               </button>
@@ -216,7 +220,7 @@
               </button>
             </div>
           </div>
-          <button type="button" class="button vq-toolbar-btn" id="verify-queue-button" title="串行验证队列：先筛选有手机号输入框的待验证账号，人工点击开始后逐个执行">
+          <button type="button" class="button vq-toolbar-btn" id="verify-queue-button" data-ag-only="1" title="串行验证队列：先筛选有手机号输入框的待验证账号，人工点击开始后逐个执行">
             <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
             <span>验证队列</span>
             <span id="verify-queue-badge" class="vq-toolbar-badge" hidden>0</span>
@@ -231,7 +235,7 @@
                 <span class="di-title">批量导入账号</span>
                 <span class="di-sub">支持卡片文本 / CSV 导入</span>
               </button>
-              <button type="button" class="dropdown-item" id="import-rt-button" role="menuitem">
+              <button type="button" class="dropdown-item" id="import-rt-button" data-ag-only="1" role="menuitem">
                 <span class="di-title">RT / CPA 凭据管理</span>
                 <span class="di-sub">批量导入 RT、导出 CPA 压缩包</span>
               </button>
@@ -239,7 +243,11 @@
                 <span class="di-title">导出账号 / AGY</span>
                 <span class="di-sub">导出卡片 TXT、CSV 或 AGY JSON</span>
               </button>
-              <button type="button" class="dropdown-item" id="import-usage-button" role="menuitem">
+              <button type="button" class="dropdown-item" id="open-cdeck-backup-btn" role="menuitem">
+                <span class="di-title">跨机加密备份 / 还原 (.cdeck)</span>
+                <span class="di-sub">AES-256-GCM 口令加密整库，换电脑无损迁移</span>
+              </button>
+              <button type="button" class="dropdown-item" id="import-usage-button" data-ag-only="1" role="menuitem">
                 <span class="di-title">导入用量 CSV</span>
                 <span class="di-sub">从 CSV 文件同步历史额度记录</span>
               </button>
@@ -251,11 +259,14 @@
               <button type="button" class="dropdown-item" id="download-template" role="menuitem">
                 <span class="di-title">下载账号 CSV 模板</span>
               </button>
-              <button type="button" class="dropdown-item" id="usage-template" role="menuitem">
+              <button type="button" class="dropdown-item" id="usage-template" data-ag-only="1" role="menuitem">
                 <span class="di-title">下载用量 CSV 模板</span>
               </button>
             </div>
           </div>
+          <button type="button" class="button" id="quick-batch-import-btn" title="一键批量导入账号（支持 ---- / 冒号 / CSV / AGY JSON）">
+            <span>批量导入</span>
+          </button>
           <button type="button" class="button primary" id="add-button">
             <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             <span>新增账号</span>
@@ -264,6 +275,25 @@
           <input type="file" id="usage-csv-file" accept=".csv,text/csv" hidden>
         </div>
       </header>
+
+      <div class="default-chrome-banner" id="default-chrome-banner" hidden role="status">
+        <div class="dcb-left">
+          <strong id="dcb-text">★ 默认 Chrome 已接管</strong>
+          <span id="dcb-sub" class="cell-secondary">原系统默认 Chrome 数据已安全原子备份，随时可 100% 无损恢复。</span>
+        </div>
+        <div class="dcb-actions">
+          <button type="button" class="mini-btn" id="dcb-restore-writeback">写回并恢复原默认 Chrome</button>
+          <button type="button" class="mini-btn primary-mini" id="dcb-restore-plain">恢复原默认 Chrome</button>
+        </div>
+      </div>
+
+      <div class="update-banner" id="update-banner" hidden role="status">
+        <span id="update-banner-text">发现新版本</span>
+        <div class="dcb-actions">
+          <button type="button" class="mini-btn primary-mini" id="update-banner-open">查看版本</button>
+          <button type="button" class="mini-btn" id="update-banner-dismiss">忽略</button>
+        </div>
+      </div>
 
       <div class="notice" id="chrome-notice" hidden>未检测到 Google Chrome。安装后重新打开工作台即可启动独立窗口。</div>
       <p id="feedback" class="feedback sr-only-feedback" role="status" aria-live="polite"></p>
@@ -282,7 +312,7 @@
             <span class="kpi-sub" id="kpi-total-sub">加载中…</span>
           </div>
         </button>
-        <button type="button" class="kpi-card" data-kpi-view="rt_ready">
+        <button type="button" class="kpi-card" data-kpi-view="rt_ready" data-ag-only="1">
           <div class="kpi-top">
             <span class="kpi-label">RT 授权与可用率</span>
             <span class="kpi-icon" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></span>
@@ -395,7 +425,7 @@
 
           <div class="table-tools">
             <div class="table-tools-left">
-              <div class="auto-quota-bar" id="auto-quota-bar">
+              <div class="auto-quota-bar" id="auto-quota-bar" data-ag-only="1">
                 <button type="button" class="auto-quota-pill" id="auto-quota-toggle-btn" title="点击暂停或恢复每 8 分钟自动刷新全部可用账号额度（0 Token 纯额度接口）">⟳ 自动刷额 8m</button>
                 <button type="button" class="quota-refresh-btn" id="auto-quota-now-btn" aria-label="立即刷新全部可用账号额度" title="立即执行一轮轻量额度刷新（0 Token）">
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
@@ -479,6 +509,10 @@
         </div>
         <button type="button" id="close-dialog" class="icon-button" aria-label="关闭">×</button>
       </header>
+      <div id="account-add-mode-bar" class="import-tabs account-mode-tabs" hidden>
+        <button type="button" class="tab-btn is-active" id="acc-mode-single-btn">单个新增</button>
+        <button type="button" class="tab-btn" id="acc-mode-batch-btn">批量卡密导入 (----)</button>
+      </div>
       <div class="form-body">
         <div class="form-section-title full">基础信息</div>
         <label class="full">账号邮箱
@@ -736,7 +770,9 @@
 
         <div id="profile-maintenance" class="full maintenance-box" hidden>
           <div class="maintenance-left">
-            <button type="button" class="mini-btn" id="verify-antigravity-from-detail" title="打开该账号的 Cloud Console 验证页并自动开启 google-qr-sms-helper 插件">验证反重力</button>
+            <button type="button" class="mini-btn" id="set-default-chrome-from-detail" title="将该账号的隔离登录态热切为系统默认 Chrome 数据（自动原子备份原默认数据，随时可一键无损还原）">★ 设为默认 Chrome 数据</button>
+            <button type="button" class="mini-btn" id="switch-ag-from-detail" data-ag-only="1" title="带 RT 静默切号启动 Antigravity 1.x 或联动默认 Chrome 启动 2.0">▶ 切号启动 Antigravity</button>
+            <button type="button" class="mini-btn" id="verify-antigravity-from-detail" data-ag-only="1" title="打开该账号的 Cloud Console 验证页并自动开启外部验证扩展">验证反重力</button>
             <button type="button" class="mini-btn" id="probe-family-from-detail" title="后台只读探测该账号的 Google 家庭组成员列表并弹出拉入确认框">👨‍👩‍👧 探测家庭组</button>
             <button type="button" class="mini-btn" id="copy-proxy-from-detail" title="一键复制该账号解密后的独立代理连接串（socks5/http）">复制代理</button>
             <button type="button" class="mini-btn" id="test-fingerprint-from-detail" title="在该账号独立浏览器中打开 BrowserScan 实测 Canvas / WebGL / Audio / CPU / 时区真实指纹">🧬 测指纹</button>
@@ -1072,6 +1108,30 @@
       </header>
       <div class="rt-body">
         <section class="rt-section">
+          <h3>界面语言与工作区模式</h3>
+          <div class="rt-manual-grid">
+            <label>界面语言
+              <select id="set-ui-language">
+                <option value="zh-CN">简体中文 (zh-CN)</option>
+                <option value="en-US">English (en-US)</option>
+              </select>
+            </label>
+            <div class="rt-row rt-row-start" style="align-self:end;">
+              <button type="button" class="mini-btn" id="check-update-now-btn">立即检查更新</button>
+              <span id="set-update-status" class="cell-secondary"></span>
+            </div>
+          </div>
+          <label class="checkbox-line">
+            <input type="checkbox" id="set-minimal-mode">
+            <span><strong>极简通用模式</strong>（隐藏 Antigravity / 5sim / 验证队列，专注多开 Chrome 与代理管理）</span>
+          </label>
+          <label class="checkbox-line">
+            <input type="checkbox" id="set-check-updates" checked>
+            <span>自动检查 GitHub Release 新版本提醒</span>
+          </label>
+        </section>
+
+        <section class="rt-section">
           <h3>界面主题配色与自定义主色调</h3>
           <p class="cell-secondary">8 套预设高对比主题（5 浅 + 3 深）即时生效，并同步应用到置顶小浮窗；你也可以在任意底板下自选主强调色。</p>
           <div id="settings-theme-grid" class="theme-picker-grid" role="radiogroup" aria-label="选择界面主题"></div>
@@ -1182,7 +1242,7 @@
         <section class="rt-section">
           <h3>4. OAuth 客户端凭据（环境变量 / 本地加密配置）</h3>
           <p id="set-oauth-status" class="cell-secondary">正在读取 OAuth 客户端配置状态…</p>
-          <p class="cell-secondary">开源版不内置硬编码密钥：可在此填入你自己的 Google OAuth Desktop Client（本机 Windows DPAPI 加密保存），或通过环境变量 <code>CAW_OAUTH_CLIENT_ID</code> / <code>CAW_OAUTH_CLIENT_SECRET</code> 注入。</p>
+          <p class="cell-secondary">开源版不内置硬编码密钥：纯 Chrome 多开与代理管理<strong>不需要填</strong>；仅需一键网页授权拿 RT 或查额度时配置（本机 Windows DPAPI 加密保存）。</p>
           <div class="rt-manual-grid">
             <label>默认 OAuth Client ID
               <input id="set-oauth-client-id" type="text" autocomplete="off" spellcheck="false" placeholder="例如：xxxx.apps.googleusercontent.com">
@@ -1195,7 +1255,50 @@
             </label>
           </div>
           <div class="rt-row rt-row-start">
+            <button type="button" class="mini-btn primary-mini" id="import-oauth-json-btn">导入 OAuth JSON</button>
+            <button type="button" class="mini-btn" id="test-oauth-client-btn">测试 OAuth 连通与凭据</button>
             <button type="button" class="mini-btn" id="clear-oauth-client-btn">清除本地保存的 OAuth 凭据（回退环境变量）</button>
+          </div>
+          <p id="set-oauth-test-result" class="cell-secondary" hidden></p>
+          <details class="oauth-guide-details">
+            <summary>不知道 OAuth Client ID / Secret 怎么填？点此展开 3 步说明</summary>
+            <ol class="oauth-guide-list">
+              <li>如果你只用 ChromeDeck 做 <strong>多开隔离 Chrome、独立代理、密码/2FA 自动填表、默认 Chrome 热切</strong>，此处完全可以留空。</li>
+              <li>若需网页一键授权获取 RT 或实时查额度：点上方「导入 OAuth JSON」直接选择 Google Cloud Console 下载的桌面端 <code>client_secret_*.json</code>，或从 CLIProxyAPI / Antigravity 配置文件一键提取。</li>
+              <li>也支持通过系统环境变量 <code>CAW_OAUTH_CLIENT_ID</code> 与 <code>CAW_OAUTH_CLIENT_SECRET</code> 注入（免落盘）。</li>
+            </ol>
+          </details>
+        </section>
+
+        <section class="rt-section">
+          <h3>5. 外部扩展一键挂载器与 Antigravity 路径</h3>
+          <div id="set-ext-status" class="shardx-status-card">正在扫描本地外部扩展…</div>
+          <div id="set-ext-list" class="ext-manager-list"></div>
+          <div class="rt-row rt-row-start">
+            <button type="button" class="mini-btn primary-mini" id="ext-install-dir-btn">从文件夹挂载扩展</button>
+            <button type="button" class="mini-btn" id="ext-install-zip-btn">从 ZIP 导入扩展</button>
+            <button type="button" class="mini-btn" id="ext-reset-auto-btn">恢复自动检测</button>
+          </div>
+          <div class="rt-manual-grid" style="margin-top:8px;">
+            <label>Antigravity 可执行路径（留空自动探测 1.x / 2.0）
+              <div class="input-with-actions">
+                <input id="set-ag-exe-path" type="text" autocomplete="off" spellcheck="false" placeholder="留空自动探测 %LOCALAPPDATA%\Programs\Antigravity\Antigravity.exe">
+                <button type="button" class="mini-btn" id="pick-ag-exe-btn">选择 Antigravity.exe</button>
+              </div>
+            </label>
+            <div id="set-ag-status" class="cell-secondary" style="align-self:end;">正在探测 Antigravity 安装状态…</div>
+          </div>
+        </section>
+
+        <section class="rt-section">
+          <h3>6. 跨机加密备份 (.cdeck) 与本地隐私审计</h3>
+          <div id="set-privacy-card" class="privacy-audit-card">
+            <strong>🔒 100% 本地运行 · 零远端上报与遥测</strong>
+            <p id="set-privacy-detail" class="cell-secondary">所有账号、密码、2FA、RT 与代理账密均以 Windows DPAPI 加密存于本机数据目录。</p>
+          </div>
+          <div class="rt-row rt-row-start">
+            <button type="button" class="mini-btn primary-mini" id="cdeck-export-btn">导出加密备份 (.cdeck)</button>
+            <button type="button" class="mini-btn" id="cdeck-import-btn">还原加密备份 (.cdeck)</button>
           </div>
         </section>
       </div>
@@ -2083,6 +2186,85 @@
       <footer class="dialog-actions">
         <button type="button" class="button" id="app-prompt-cancel">取消</button>
         <button type="submit" class="button primary" id="app-prompt-ok">确定</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 跨机加密备份 / 还原弹窗 (.cdeck) -->
+  <dialog id="cdeck-backup-dialog" class="rt-dialog" aria-labelledby="cdeck-title">
+    <form id="cdeck-backup-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="cdeck-title">跨机加密备份 / 还原 (.cdeck)</h2>
+          <p class="view-count">使用 AES-256-GCM + scrypt 口令打包全库账号、密码、2FA、RT、代理池与设置；换电脑后输口令自动以目标机 Windows DPAPI 重新加密入库。</p>
+        </div>
+        <button type="button" id="cdeck-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <div class="import-tabs">
+          <button type="button" class="tab-btn is-active" id="cdeck-tab-export">导出加密备份 (.cdeck)</button>
+          <button type="button" class="tab-btn" id="cdeck-tab-import">还原加密备份 (.cdeck)</button>
+        </div>
+        <div id="cdeck-pane-export" class="rt-section">
+          <label>设置加密口令（至少 6 位，换机还原必填，务必牢记）
+            <input id="cdeck-export-pass" type="password" autocomplete="new-password" placeholder="输入不少于 6 位加密口令">
+          </label>
+          <label>确认加密口令
+            <input id="cdeck-export-pass2" type="password" autocomplete="new-password" placeholder="再次输入相同口令">
+          </label>
+          <p class="cell-secondary">提示：备份仅包含加密凭据与数据库记录（通常 &lt; 200KB），不含百兆浏览器缓存。</p>
+        </div>
+        <div id="cdeck-pane-import" class="rt-section" hidden>
+          <label>输入备份解密口令
+            <input id="cdeck-import-pass" type="password" autocomplete="current-password" placeholder="输入导出时设置的口令">
+          </label>
+          <label>还原策略
+            <select id="cdeck-import-mode">
+              <option value="merge" selected>智能合并（推荐：新增缺失账号并更新同名号，保留本地已有号）</option>
+              <option value="replace">完全覆盖（替换为备份内容，清理不在备份中的旧账号）</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <footer class="dialog-actions">
+        <p id="cdeck-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button" id="cdeck-cancel">关闭</button>
+        <button type="submit" class="button primary" id="cdeck-submit">选择路径并导出 .cdeck</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Antigravity 切号启动弹窗 -->
+  <dialog id="ag-switch-dialog" class="rt-dialog" aria-labelledby="ag-switch-title">
+    <form id="ag-switch-form">
+      <header class="dialog-header">
+        <div>
+          <h2 id="ag-switch-title">▶ 切号启动 Antigravity</h2>
+          <p id="ag-switch-subtitle" class="view-count"></p>
+        </div>
+        <button type="button" id="ag-switch-close" class="icon-button" aria-label="关闭">×</button>
+      </header>
+      <div class="rt-body">
+        <div id="ag-switch-env-card" class="shardx-status-card">正在检测本机 Antigravity 环境…</div>
+        <section class="rt-section">
+          <label>启动 / 切号策略
+            <select id="ag-switch-strategy">
+              <option value="auto">智能推荐（1.x 直写 RT 静默切号 / 2.0 联动默认 Chrome 秒登）</option>
+              <option value="vscdb_inject">Antigravity 1.x · 刷 RT 直写 state.vscdb 切号启动</option>
+              <option value="multi_instance">Antigravity 1.x · 独立数据目录多开实例（不关闭现有窗口）</option>
+              <option value="default_chrome_launch">Antigravity 2.0 · 联动默认 Chrome 热切并启动</option>
+            </select>
+          </label>
+          <label class="checkbox-line">
+            <input type="checkbox" id="ag-switch-force-close" checked>
+            <span>切换前自动安全关闭正在运行的 Antigravity / 默认 Chrome 进程（多开模式除外）</span>
+          </label>
+        </section>
+      </div>
+      <footer class="dialog-actions">
+        <p id="ag-switch-feedback" class="rt-feedback" role="status"></p>
+        <button type="button" class="button" id="ag-switch-cancel">取消</button>
+        <button type="submit" class="button primary" id="ag-switch-run">立即切号并启动</button>
       </footer>
     </form>
   </dialog>

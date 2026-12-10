@@ -9,13 +9,36 @@
  * 并支持透明度调节、置顶切换、折叠收起、一键切换上下号与发起/查看授权状态。
  */
 
-const { BrowserWindow, screen } = require("electron");
+let _electron = null;
+function getElectron() {
+  if (!_electron) _electron = require("electron");
+  return _electron;
+}
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
 const FLOAT_W = 448;
 const FLOAT_H_EXPANDED = 556;
 const FLOAT_H_COMPACT = 46;
+
+/**
+ * Windows Electron 下对 `resizable: false` 的无边框窗口直接调用 `setSize()` 会被 Win32 DWM 静默忽略，
+ * 导致内容折叠但外层残留 556px 空白框。此处先临时允许缩放、设好最小高度，再用 setBounds 精确调整高度后锁回。
+ */
+function resizeFloatingWindow(targetWin, height) {
+  if (!targetWin || (typeof targetWin.isDestroyed === "function" && targetWin.isDestroyed())) return false;
+  const nextH = Math.max(FLOAT_H_COMPACT, Math.floor(Number(height) || FLOAT_H_EXPANDED));
+  if (typeof targetWin.setResizable === "function") targetWin.setResizable(true);
+  if (typeof targetWin.setMinimumSize === "function") targetWin.setMinimumSize(FLOAT_W, FLOAT_H_COMPACT);
+  if (typeof targetWin.getBounds === "function" && typeof targetWin.setBounds === "function") {
+    const b = targetWin.getBounds();
+    targetWin.setBounds({ x: Math.floor(b.x || 0), y: Math.floor(b.y || 0), width: FLOAT_W, height: nextH }, false);
+  } else if (typeof targetWin.setSize === "function") {
+    targetWin.setSize(FLOAT_W, nextH);
+  }
+  if (typeof targetWin.setResizable === "function") targetWin.setResizable(false);
+  return true;
+}
 
 function createFloatingController({ icon, getPayloadForAccount, getAccountIds, getAccountList, initialPrefs, onPrefsChange }) {
   const htmlPath = path.join(__dirname, "..", "src", "renderer", "floating.html");
@@ -31,13 +54,13 @@ function createFloatingController({ icon, getPayloadForAccount, getAccountIds, g
   let runningOnly = Boolean(initialPrefs?.runningOnly);
   let savedX = Number.isFinite(Number(initialPrefs?.x)) ? Math.floor(Number(initialPrefs.x)) : null;
   let savedY = Number.isFinite(Number(initialPrefs?.y)) ? Math.floor(Number(initialPrefs.y)) : null;
-  let compact = false;
+  let compact = Boolean(initialPrefs?.compact);
   let moveSaveTimer = null;
 
   function emitPrefs() {
     if (typeof onPrefsChange !== "function") return;
     try {
-      onPrefsChange({ x: savedX, y: savedY, opacity, alwaysOnTop, runningOnly });
+      onPrefsChange({ x: savedX, y: savedY, opacity, alwaysOnTop, runningOnly, compact });
     } catch { /* ignore */ }
   }
 
@@ -56,7 +79,7 @@ function createFloatingController({ icon, getPayloadForAccount, getAccountIds, g
   function isPositionVisible(x, y) {
     if (x == null || y == null) return false;
     try {
-      return screen.getAllDisplays().some((d) => {
+      return getElectron().screen.getAllDisplays().some((d) => {
         const wa = d.workArea;
         return x >= wa.x - 80 && x <= wa.x + wa.width - 80 && y >= wa.y - 20 && y <= wa.y + wa.height - 40;
       });
@@ -118,6 +141,7 @@ function createFloatingController({ icon, getPayloadForAccount, getAccountIds, g
 
   function ensureWindow() {
     if (win && !win.isDestroyed()) return win;
+    const { BrowserWindow, screen } = getElectron();
     const workArea = screen.getPrimaryDisplay().workArea;
     const fallbackX = Math.max(workArea.x + 12, workArea.x + workArea.width - FLOAT_W - 20);
     const fallbackY = workArea.y + 20;
@@ -129,6 +153,8 @@ function createFloatingController({ icon, getPayloadForAccount, getAccountIds, g
       title: "账号小浮窗",
       width: FLOAT_W,
       height: compact ? FLOAT_H_COMPACT : FLOAT_H_EXPANDED,
+      minWidth: FLOAT_W,
+      minHeight: FLOAT_H_COMPACT,
       x,
       y,
       frame: false,
@@ -174,7 +200,8 @@ function createFloatingController({ icon, getPayloadForAccount, getAccountIds, g
     const w = ensureWindow();
     if (compact) {
       compact = false;
-      w.setSize(FLOAT_W, FLOAT_H_EXPANDED);
+      resizeFloatingWindow(w, FLOAT_H_EXPANDED);
+      emitPrefs();
     }
     if (process.env.CHROME_ACCOUNT_WORKSPACE_TEST_HIDDEN !== "1") {
       if (options.focus) {
@@ -241,8 +268,9 @@ function createFloatingController({ icon, getPayloadForAccount, getAccountIds, g
   function toggleCompact() {
     compact = !compact;
     if (win && !win.isDestroyed()) {
-      win.setSize(FLOAT_W, compact ? FLOAT_H_COMPACT : FLOAT_H_EXPANDED);
+      resizeFloatingWindow(win, compact ? FLOAT_H_COMPACT : FLOAT_H_EXPANDED);
     }
+    emitPrefs();
     pushState();
     return { compact };
   }
@@ -287,4 +315,10 @@ function createFloatingController({ icon, getPayloadForAccount, getAccountIds, g
   };
 }
 
-module.exports = { createFloatingController };
+module.exports = {
+  createFloatingController,
+  resizeFloatingWindow,
+  FLOAT_W,
+  FLOAT_H_EXPANDED,
+  FLOAT_H_COMPACT,
+};

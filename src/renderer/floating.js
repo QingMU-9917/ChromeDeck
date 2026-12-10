@@ -232,6 +232,9 @@
     const switchedAccount = !state || state.accountId !== next.accountId;
     state = next;
     applyFloatingTheme(state.theme, state.customAccent);
+    if (window.cdeckI18n && state.uiLanguage && window.cdeckI18n.getLanguage() !== state.uiLanguage) {
+      window.cdeckI18n.setLanguage(state.uiLanguage);
+    }
     if (switchedAccount) revealPassword = false;
 
     const shell = byId("float-shell");

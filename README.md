@@ -37,6 +37,9 @@
 | **Per-Profile Authenticated Proxy (HTTP & SOCKS5)** | ✅ Built-in local auth bridge (no extensions, no auth popups) | ❌ Manual global proxy or extensions | ✅ |
 | **Encrypted Password + Live TOTP 2FA Vault** | ✅ RFC 6238 live countdown + 1-click copy | ❌ | ⚠️ Basic |
 | **Zero-Flag Native Autofill (`--enable-automation` free)** | ✅ Windows UI Automation floating helper | ❌ | ⚠️ Often CDP/extension injected |
+| **One-Click Default Chrome Hot-Swap & Lossless Restore** | ✅ Atomic origin backup + 1–2s login-state sync | ❌ | ❌ |
+| **Cross-PC Encrypted Backup (`.cdeck` AES-256-GCM)** | ✅ Passphrase-encrypted full vault migration | ❌ | ⚠️ Cloud only |
+| **Bilingual UI (EN / 中文) & Minimal Generic Mode** | ✅ Live switcher + hide vertical modules | ✅ | ⚠️ Varies |
 | **Safe Email Rename & Smart Multi-Delimiter Import** | ✅ Preserves UUID profiles, auto-verifies RT ownership | ❌ | ⚠️ Limited |
 | **Hardware Fingerprint Kernel Isolation (Optional)** | ✅ Isolated `--shardx` profile dirs alongside Chrome | ❌ | ✅ |
 

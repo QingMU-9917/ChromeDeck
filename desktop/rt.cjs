@@ -194,6 +194,138 @@ function createOAuthClientStore({ directory, cipher = null }) {
   return { file, get: read, save, clear };
 }
 
+/**
+ * 纯函数：解析 Google Cloud 导出的 client_secret_*.json（installed/web）、
+ * 扁平 JSON（client_id/client_secret 或 clientId/clientSecret）或 .env 文本。
+ */
+function parseOAuthClientJson(rawInput) {
+  const text = String(rawInput || "").trim().replace(/^\uFEFF/, "");
+  if (!text) throw new Error("内容为空，请选择或粘贴 Google OAuth 客户端 JSON。");
+  let clientId = "";
+  let clientSecret = "";
+  let sourceType = "json";
+
+  if (text.startsWith("{") || text.startsWith("[")) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new Error("JSON 格式无效，请检查是否完整粘贴了 Google 导出的 client_secret.json。");
+    }
+    const candidates = [];
+    if (Array.isArray(parsed)) {
+      candidates.push(...parsed);
+    } else if (parsed && typeof parsed === "object") {
+      if (parsed.installed && typeof parsed.installed === "object") {
+        candidates.push(parsed.installed);
+        sourceType = "google_installed";
+      }
+      if (parsed.web && typeof parsed.web === "object") {
+        candidates.push(parsed.web);
+        sourceType = "google_web";
+      }
+      candidates.push(parsed);
+      if (Array.isArray(parsed.accounts)) candidates.push(...parsed.accounts);
+    }
+    for (const obj of candidates) {
+      if (!obj || typeof obj !== "object") continue;
+      const cid = String(obj.client_id || obj.clientId || obj.oauthClientId || "").trim();
+      const csec = String(obj.client_secret || obj.clientSecret || obj.oauthClientSecret || "").trim();
+      if (cid && !clientId) clientId = cid;
+      if (csec && !clientSecret) clientSecret = csec;
+      if (clientId && clientSecret) break;
+    }
+  } else {
+    sourceType = "text";
+    const idMatch = text.match(/(?:CAW_OAUTH_CLIENT_ID|OAUTH_CLIENT_ID|client_id|clientId)\s*[:=]\s*["']?([^\s"'`]+)["']?/i)
+      || text.match(/\b(\d{6,}-[a-z0-9_-]+\.apps\.googleusercontent\.com)\b/i);
+    const secMatch = text.match(/(?:CAW_OAUTH_CLIENT_SECRET|OAUTH_CLIENT_SECRET|client_secret|clientSecret)\s*[:=]\s*["']?([^\s"'`]+)["']?/i)
+      || text.match(/\b(GOCSPX-[A-Za-z0-9_-]{12,})\b/);
+    if (idMatch) clientId = idMatch[1].trim();
+    if (secMatch) clientSecret = secMatch[1].trim();
+  }
+
+  if (!clientId) {
+    throw new Error("未在内容中找到 client_id（应为 *.apps.googleusercontent.com）。");
+  }
+  return {
+    clientId,
+    clientSecret,
+    sourceType,
+    hasClientSecret: Boolean(clientSecret),
+  };
+}
+
+/**
+ * 探测 OAuth 客户端凭据有效性：向 Google Token 端点发一次无害探针请求。
+ * - 若 Google 返回 invalid_grant（探针 RT 无效但客户端通过校验）→ 客户端凭据与网络均有效；
+ * - 若返回 invalid_client / unauthorized_client → client_id 或 client_secret 不正确。
+ */
+async function testOAuthClientCredentials({ clientId, clientSecret } = {}, fetchImpl) {
+  const cid = String(clientId || "").trim();
+  const csec = String(clientSecret || "").trim();
+  if (!cid) {
+    return { ok: false, code: "missing_client_id", message: "请先填写或导入 OAuth Client ID。" };
+  }
+  if (!csec) {
+    return { ok: false, code: "missing_client_secret", message: "请先填写或导入 OAuth Client Secret。" };
+  }
+  if (!/\.apps\.googleusercontent\.com$/i.test(cid)) {
+    return { ok: false, code: "invalid_format", message: "Client ID 格式看起来不是 Google OAuth 客户端（通常以 .apps.googleusercontent.com 结尾）。" };
+  }
+  const doFetch = fetchImpl || fetch;
+  const body = new URLSearchParams({
+    client_id: cid,
+    client_secret: csec,
+    grant_type: "refresh_token",
+    refresh_token: "1//chromedeck-client-probe-invalid",
+  });
+  const started = Date.now();
+  try {
+    const res = await doFetch(TOKEN_ENDPOINT, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+      signal: AbortSignal.timeout(15000),
+    });
+    const latencyMs = Date.now() - started;
+    const text = typeof res.text === "function" ? await res.text() : "";
+    let data = {};
+    try { data = JSON.parse(text); } catch { /* ignore */ }
+    const err = String(data.error || "").toLowerCase();
+    const desc = String(data.error_description || "").trim();
+    if (err === "invalid_grant") {
+      return {
+        ok: true,
+        code: "valid",
+        latencyMs,
+        message: `✓ 连通正常（${latencyMs}ms），Google OAuth 已认可该 Client ID 与 Secret。`,
+      };
+    }
+    if (err === "invalid_client" || err === "unauthorized_client") {
+      return {
+        ok: false,
+        code: err,
+        latencyMs,
+        message: `✕ Google 拒绝了该 OAuth 客户端（${err}${desc ? "：" + desc : ""}），请检查 Client ID 与 Secret 是否成对。`,
+      };
+    }
+    return {
+      ok: false,
+      code: err || `http_${res.status}`,
+      latencyMs,
+      message: `⚠ OAuth 端点返回 ${err || "HTTP " + res.status}${desc ? "：" + desc : ""}`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      code: "network_error",
+      latencyMs: Date.now() - started,
+      message: "✕ 无法连接 oauth2.googleapis.com：" + String(error?.message || error),
+    };
+  }
+}
+
 // ---------------------------------------------------------------- 存储
 
 function emptyVault() {
@@ -1474,6 +1606,8 @@ async function fetchQuota(record, accessToken, fetchImpl) {
 module.exports = {
   createVault,
   createOAuthClientStore,
+  parseOAuthClientJson,
+  testOAuthClientCredentials,
   setDefaultClientCredentials,
   getDefaultClientSummary,
   parseCandidates,
